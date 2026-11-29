@@ -43,8 +43,7 @@ CI (`.github/workflows/build.yml`) also builds and uploads `onda-aab` and `onda-
 Fill out these items under **Monitor and improve → Policy and programs → App content** (even for Internal Testing, completing them upfront avoids blocks if you opt into Android Auto or promote later):
 
 - **Privacy Policy URL:**
-  `https://github.com/mcello23/onda/blob/main/docs/privacy-policy.md`
-  *(Or enable GitHub Pages on `/docs` and use `https://mcello23.github.io/onda/privacy-policy.html`.)*
+  `https://mcello23.github.io/onda/privacy-policy.html` *(served via GitHub Pages from `main` `/docs`)*
 - **App Access:** All functionality is available without special access (no login or demo account needed).
 - **Ads:** No, the app does not contain ads.
 - **Content Rating (IARC):** Complete honestly — answer **Yes** to third-party/live unmoderated broadcast audio where asked, and keep target audience **13+ / General** (do **not** target children under 13 / Families policy).
@@ -64,8 +63,9 @@ Fill out these items under **Monitor and improve → Policy and programs → App
    - Go to **Release → Setup → Advanced settings → Form factors** → add **Android Auto**.
    - Note: Enabling Android Auto triggers Android Auto quality review when publishing to Closed/Open/Production tracks; for **Internal Testing**, invited testers can install immediately via the Play Store opt-in link and test directly in Android Auto.
 2. **Upload Release:**
-   - Go to **Testing → Internal testing → Create new release**.
-   - Upload `app-release.aab` and (optionally) `mapping.txt` for crash symbolication.
+   - Go to **Test and release → Testing → Internal testing → Create new release**.
+   - Upload `app-release.aab` (from CI artifact `onda-aab` or local `app/build/outputs/bundle/release/app-release.aab`) and attach `mapping.txt` (`onda-r8-mapping`) for crash symbolication.
+   - Save, review, and start rollout to Internal testing. Check **Publishing overview** (left sidebar) to confirm nothing is stuck under *Changes not sent for review*.
    - Add your Google email(s) under **Testers**, copy the opt-in URL, open it on your phone, and install Onda from the Google Play Store.
    - Disable *Unknown sources* in Android Auto Developer Settings and verify Onda appears natively in your car!
 

@@ -60,7 +60,7 @@ import io.github.mcello23.onda.data.StreamQuality
 import io.github.mcello23.onda.data.ThemeMode
 import io.github.mcello23.onda.data.countryFlag
 
-private const val PRIVACY_POLICY_URL = "https://github.com/mcello23/onda/blob/main/docs/privacy-policy.md"
+private const val PRIVACY_POLICY_URL = "https://mcello23.github.io/onda/privacy-policy.html"
 
 @Composable
 fun SettingsTab(

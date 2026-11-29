@@ -10,35 +10,72 @@
     h1, h2 { line-height: 1.25; }
     code { font-size: 0.92em; padding: 0.1em 0.35em; border-radius: 4px; background: rgba(128,128,128,0.15); }
     hr { margin: 2.5rem 0; border: 0; border-top: 1px solid rgba(128,128,128,0.3); }
+    nav { font-size: 0.92rem; margin-bottom: 1.5rem; }
   </style>
 </head>
 <body>
-  <h1>Privacy Policy — Onda</h1>
-  <p><strong>Last updated:</strong> November 27, 2026 &middot; <strong>Package ID:</strong> <code>io.github.mcello23.onda</code></p>
+  <nav><a href="#en">English</a> &middot; <a href="#pt-br">Português (Brasil)</a></nav>
 
-  <h2>Summary</h2>
-  <p>Onda is a free, open-source radio and podcast player for Android and Android Auto. <strong>Onda does not collect, store, sell, or share any personal data.</strong> There are no user accounts, no advertisements, no analytics SDKs, and no trackers.</p>
+  <section id="en">
+    <h1>Privacy Policy — Onda</h1>
+    <p><strong>Last updated:</strong> November 29, 2026 &middot; <strong>Package ID:</strong> <code>io.github.mcello23.onda</code></p>
 
-  <h2>Data Stored Locally</h2>
-  <p>Favorites, recently played stations, song history, podcast subscriptions, offline episode downloads, and settings stay strictly on your device. Uninstalling the app removes all local data.</p>
+    <h2>1. Summary</h2>
+    <p>Onda is a free, open-source radio and podcast player for Android and Android Auto. <strong>Onda does not collect, store, sell, or share any personal data.</strong> There are no user accounts, no advertisements, no analytics SDKs, and no crash or behavioral trackers.</p>
 
-  <h2>Third-Party Network Connections</h2>
-  <p>When you browse or play media, your device connects directly to:</p>
-  <ul>
-    <li><strong>Radio Browser API</strong> (<code>*.api.radio-browser.info</code>) for station catalog search and anonymous click counting.</li>
-    <li><strong>Apple iTunes Search API</strong> (<code>itunes.apple.com</code>) for podcast search and charts.</li>
-    <li><strong>Google Favicon Service</strong> (<code>www.google.com/s2/favicons</code>) as a fallback for missing station logos.</li>
-    <li><strong>Third-party broadcasters and podcast hosts</strong> for audio streams, RSS feeds, and artwork.</li>
-  </ul>
-  <p>Those third parties receive standard HTTP/HTTPS network metadata (such as your IP address) under their own privacy policies. Onda operates no developer backend server.</p>
+    <h2>2. Data Stored Locally on Your Device</h2>
+    <p>All app data stays exclusively on your device:</p>
+    <ul>
+      <li>Favorite stations, recently played stations, and ICY song history</li>
+      <li>Podcast subscriptions, playback progress, and offline downloaded episodes</li>
+      <li>App appearance, language, audio quality, buffer, and equalizer settings</li>
+    </ul>
+    <p>You may export or import a local JSON backup at any time from <strong>Settings &rarr; Local Backup</strong>. Android Auto Backup (if enabled in your device settings) backs up only non-sensitive app preferences (<code>onda.xml</code>) and excludes caches and downloaded audio files. Uninstalling Onda removes all locally stored app data.</p>
 
-  <h2>Contact</h2>
-  <p>Privacy questions or requests: <a href="https://github.com/mcello23/onda/issues">github.com/mcello23/onda/issues</a></p>
+    <h2>3. Third-Party Network Connections</h2>
+    <p>Because Onda streams audio and discovers stations and podcasts directly from third-party services without any developer proxy or backend, your device connects directly to:</p>
+    <ul>
+      <li><strong>Radio Browser API</strong> (<code>*.api.radio-browser.info</code>) — station catalog search, country/genre browsing, stream URL refreshes, and anonymous station click counting (HTTPS).</li>
+      <li><strong>Apple iTunes Search API</strong> (<code>itunes.apple.com</code>) — podcast search and featured charts (HTTPS).</li>
+      <li><strong>Google Favicon Service</strong> (<code>www.google.com/s2/favicons</code>) — automatic fallback when a station does not provide a working logo image (HTTPS).</li>
+      <li><strong>Radio Broadcasters &amp; Podcast Hosts</strong> — directly when streaming live audio, fetching RSS feeds, downloading podcast episodes, or loading artwork (HTTPS where supported; some public broadcast streams use plain HTTP).</li>
+    </ul>
+    <p>Those third-party servers automatically receive standard network metadata required for HTTP/HTTPS communication (such as your IP address and the app <code>User-Agent</code>) under their own privacy policies.</p>
+
+    <h2>4. Permissions</h2>
+    <ul>
+      <li><code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>: stream live radio/podcasts and adapt quality between Wi-Fi and mobile data.</li>
+      <li><code>WAKE_LOCK</code>, <code>FOREGROUND_SERVICE</code>, and <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>: keep audio playback running reliably in the background, with the screen locked, and on Android Auto.</li>
+      <li><code>POST_NOTIFICATIONS</code>: display playback controls in the notification shade on Android 13+.</li>
+    </ul>
+
+    <h2>5. Children&rsquo;s Privacy</h2>
+    <p>Onda is a general-audience media player and is not directed at children under 13. Live radio streams and public podcast RSS feeds are controlled by independent third-party broadcasters.</p>
+
+    <h2>6. Contact</h2>
+    <p>Questions or privacy requests can be submitted via the project repository: <a href="https://github.com/mcello23/onda/issues">github.com/mcello23/onda/issues</a></p>
+  </section>
 
   <hr />
 
-  <h1>Política de Privacidade — Onda (PT-BR)</h1>
-  <p>O Onda é um reprodutor gratuito e de código aberto de rádios e podcasts para Android e Android Auto. <strong>O Onda não coleta, armazena, vende ou compartilha dados pessoais.</strong> Não há contas, anúncios, analytics ou rastreamento. Todos os seus favoritos, podcasts e ajustes ficam salvos apenas no seu aparelho.</p>
-  <p>Ao buscar ou ouvir conteúdo, o app conecta-se diretamente ao <strong>Radio Browser</strong>, à <strong>iTunes Search API</strong>, ao serviço de favicons do <strong>Google</strong> (fallback de logotipos) e aos servidores das próprias emissoras e podcasts. Dúvidas: <a href="https://github.com/mcello23/onda/issues">github.com/mcello23/onda/issues</a>.</p>
+  <section id="pt-br" lang="pt-BR">
+    <h1>Política de Privacidade — Onda (PT-BR)</h1>
+    <p><strong>Última atualização:</strong> 29 de novembro de 2026 &middot; <strong>Pacote:</strong> <code>io.github.mcello23.onda</code></p>
+
+    <h2>1. Resumo</h2>
+    <p>O Onda é um reprodutor gratuito e de código aberto de rádios ao vivo e podcasts para Android e Android Auto. <strong>O Onda não coleta, armazena, vende ou compartilha nenhum dado pessoal.</strong> Não há contas de usuário, anúncios, SDKs de analytics ou rastreadores.</p>
+
+    <h2>2. Dados Armazenados Localmente no Aparelho</h2>
+    <p>Todos os dados permanecem exclusivamente no seu dispositivo: estações favoritas, histórico de estações e músicas (ICY), assinaturas de podcasts, progresso de reprodução, episódios baixados offline e preferências de aparência, idioma e áudio. Você pode exportar ou importar um backup JSON local em <strong>Opções &rarr; Backup Local</strong>. O Backup do Android (quando ativado no sistema) inclui apenas preferências não sensíveis (<code>onda.xml</code>), excluindo caches e áudios baixados. Desinstalar o Onda apaga todos os dados locais.</p>
+
+    <h2>3. Conexões Diretas com Terceiros</h2>
+    <p>Para buscar e reproduzir conteúdo diretamente sem servidor intermediário, seu aparelho se conecta ao <strong>Radio Browser</strong> (<code>*.api.radio-browser.info</code>), à <strong>Apple iTunes Search API</strong> (<code>itunes.apple.com</code>), ao serviço de favicons do <strong>Google</strong> (<code>www.google.com/s2/favicons</code>) e diretamente às <strong>emissoras de rádio e servidores de podcast</strong>. Esses serviços recebem metadados padrão de rede (como endereço IP e cabeçalho <code>User-Agent</code>) conforme suas próprias políticas de privacidade.</p>
+
+    <h2>4. Permissões e Público</h2>
+    <p>O aplicativo utiliza apenas permissões necessárias para reprodução contínua de áudio em segundo plano e controles de mídia (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>, <code>WAKE_LOCK</code>, <code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code> e <code>POST_NOTIFICATIONS</code>). O Onda destina-se ao público geral (13+) e não é direcionado a crianças.</p>
+
+    <h2>5. Contato</h2>
+    <p>Dúvidas ou solicitações de privacidade: <a href="https://github.com/mcello23/onda/issues">github.com/mcello23/onda/issues</a></p>
+  </section>
 </body>
 </html>
