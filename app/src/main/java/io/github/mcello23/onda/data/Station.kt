@@ -1,15 +1,18 @@
 package io.github.mcello23.onda.data
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import io.github.mcello23.onda.playback.ArtworkProvider
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.net.URI
 import java.util.Locale
 
+@Immutable
 @Serializable
 data class StreamVariant(
     val url: String,
@@ -21,6 +24,7 @@ data class StreamVariant(
     val isDash: Boolean get() = url.contains(".mpd", ignoreCase = true)
 }
 
+@Immutable
 @Serializable
 data class Station(
     @SerialName("stationuuid") val uuid: String,
@@ -45,6 +49,19 @@ data class Station(
             "\\.(pls|asx|ram|smil|wax|wvx|m3u)(\\?.*)?$",
             RegexOption.IGNORE_CASE,
         )
+        private val TUNEIN_PROFILE_SMALL_REGEX = Regex(
+            "(cdn-profiles\\.tunein\\.com/s\\d+/images/)logo[qsd](\\.(?:jpg|jpeg|png|webp))",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TUNEIN_RADIOTIME_SMALL_REGEX = Regex(
+            "(cdn-radiotime-logos\\.tunein\\.com/s\\d+)[qsd](\\.(?:png|jpg|jpeg))",
+            RegexOption.IGNORE_CASE,
+        )
+        private val MZSTATIC_SMALL_REGEX = Regex(
+            "(mzstatic\\.com/image/thumb/.+/)\\d{2,3}x\\d{2,3}bb(\\.(?:jpg|jpeg|png|webp))",
+            RegexOption.IGNORE_CASE,
+        )
+        private val GOOGLE_S2_SZ_REGEX = Regex("([?&]sz=)(?:16|32|48|64|96|128)\\b", RegexOption.IGNORE_CASE)
 
         fun normalizeStreamUrl(raw: String): String {
             var u = raw.trim()
@@ -58,6 +75,22 @@ data class Station(
             }
             if (u.endsWith(".xspf", ignoreCase = true) || UNSUPPORTED_PLAYLIST_REGEX.containsMatchIn(u)) {
                 return ""
+            }
+            return u
+        }
+
+        /**
+         * Upgrades known low-resolution CDN thumbnail URLs (TuneIn 75-145px logoq/logos,
+         * Apple mzstatic 100x100bb, Google S2 small favicons) to their 256-600px HD counterparts.
+         */
+        fun upgradeLogoUrl(raw: String): String {
+            var u = raw.trim()
+            if (u.isEmpty()) return ""
+            u = TUNEIN_PROFILE_SMALL_REGEX.replace(u) { "${it.groupValues[1]}logog${it.groupValues[2]}" }
+            u = TUNEIN_RADIOTIME_SMALL_REGEX.replace(u) { "${it.groupValues[1]}g${it.groupValues[2]}" }
+            u = MZSTATIC_SMALL_REGEX.replace(u) { "${it.groupValues[1]}600x600bb${it.groupValues[2]}" }
+            if (u.contains("google.com/s2/favicons", ignoreCase = true)) {
+                u = GOOGLE_S2_SZ_REGEX.replace(u) { "${it.groupValues[1]}256" }
             }
             return u
         }
@@ -99,45 +132,62 @@ data class Station(
     val isCurated: Boolean get() = uuid.startsWith(CURATED_PREFIX)
     val isCustom: Boolean get() = uuid.startsWith(CUSTOM_PREFIX)
 
-    val streamUrl: String
-        get() = normalizeStreamUrl(urlResolved)
-            .ifBlank { normalizeStreamUrl(url) }
-            .ifBlank { urlResolved.ifBlank { url }.trim() }
+    @Transient
+    val streamUrl: String = normalizeStreamUrl(urlResolved)
+        .ifBlank { normalizeStreamUrl(url) }
+        .ifBlank { urlResolved.ifBlank { url }.trim() }
 
-    val displayName: String get() = name.trim().ifBlank { "Estação sem nome" }
+    @Transient
+    val displayName: String = name.trim().ifBlank { "Estação sem nome" }
 
-    val qualityBadge: String
-        get() {
-            val c = codec.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", ignoreCase = true) }
-            val b = bitrate.takeIf { it > 0 }?.let { "${it}k" }
-            return listOfNotNull(c, b).joinToString(" ")
-        }
+    @Transient
+    val qualityBadge: String = run {
+        val c = codec.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", ignoreCase = true) }
+        val b = bitrate.takeIf { it > 0 }?.let { "${it}k" }
+        listOfNotNull(c, b).joinToString(" ")
+    }
 
-    val subtitle: String
-        get() {
-            val genre = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(", ")
-            return listOf(country, genre, qualityBadge).filter { it.isNotBlank() }.joinToString(" · ")
-        }
+    @Transient
+    val isHdQuality: Boolean = bitrate >= 128 || hls == 1 ||
+        codec.contains("FLAC", ignoreCase = true) ||
+        variants.any { it.bitrate >= 128 || it.isHls }
 
-    val flag: String get() = countryFlag(countrycode)
+    @Transient
+    val primaryGenreTag: String = tags.split(',')
+        .firstOrNull { it.isNotBlank() }
+        ?.trim()
+        .orEmpty()
+
+    @Transient
+    val subtitle: String = run {
+        val genre = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(", ")
+        listOf(country, genre, qualityBadge).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    @Transient
+    val flag: String = countryFlag(countrycode)
+
+    @Transient
+    val primaryLogoUrl: String = upgradeLogoUrl(favicon)
 
     /**
      * Secondary logo URL derived from the station's homepage (via Google S2 high-res favicon service).
      * ArtworkProvider rejects responses < 128px so tiny 16-64px favicons fall back to crisp Monograms.
      */
-    val fallbackLogoUrl: String
-        get() {
-            val host = extractHost(homepage).ifBlank { extractHost(favicon) }
-            if (host.isBlank() ||
-                host.contains("wikimedia.org") ||
-                host.contains("streamtheworld") ||
-                host.contains("clearbit.com") ||
-                host.contains("gstatic.com")
-            ) {
-                return ""
-            }
-            return "https://www.google.com/s2/favicons?domain=${Uri.encode(host)}&sz=256"
+    @Transient
+    val fallbackLogoUrl: String = run {
+        val host = extractHost(homepage).ifBlank { extractHost(favicon) }
+        if (host.isBlank() ||
+            host.contains("wikimedia.org") ||
+            host.contains("streamtheworld") ||
+            host.contains("clearbit.com") ||
+            host.contains("gstatic.com")
+        ) {
+            ""
+        } else {
+            "https://www.google.com/s2/favicons?domain=${Uri.encode(host)}&sz=256"
         }
+    }
 
     fun allStreamVariants(): List<StreamVariant> {
         val primaryUrl = normalizeStreamUrl(urlResolved).ifBlank { normalizeStreamUrl(url) }
@@ -198,12 +248,13 @@ data class Station(
         ).joinToString(" ").ifBlank { qualityBadge }
         val sub = listOf(country, qLabel).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { subtitle }
 
+        val secondaryArt = favicon.trim().takeIf { it.isNotBlank() && it != primaryLogoUrl } ?: fallbackLogoUrl
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(displayName)
             .setArtist(sub)
             .setSubtitle(sub)
             .setStation(displayName)
-            .setArtworkUri(ArtworkProvider.uriFor(favicon, displayName, fallbackLogoUrl))
+            .setArtworkUri(ArtworkProvider.uriFor(primaryLogoUrl, displayName, secondaryArt))
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
@@ -222,15 +273,18 @@ data class Station(
     }
 }
 
+@Immutable
 @Serializable
 data class CountryInfo(
     val name: String = "",
     @SerialName("iso_3166_1") val code: String = "",
     val stationcount: Int = 0,
 ) {
-    val flag: String get() = countryFlag(code)
+    @Transient
+    val flag: String = countryFlag(code)
 }
 
+@Immutable
 @Serializable
 data class SongHistoryEntry(
     val id: String,
@@ -238,13 +292,16 @@ data class SongHistoryEntry(
     val stationName: String,
     val stationUuid: String,
     val timestampMs: Long,
+    val artworkUrl: String = "",
 )
 
+@Immutable
 data class Region(val code: String, val labelPt: String, val labelEn: String) {
-    val flag: String get() = countryFlag(code)
+    val flag: String = countryFlag(code)
     fun label(lang: AppLanguage): String = if (lang == AppLanguage.EN) labelEn else labelPt
 }
 
+@Immutable
 data class GenreInfo(
     val id: String,
     val tag: String,
@@ -286,8 +343,12 @@ object Library {
     val REGIONS = listOf(
         Region("ES", "Espanha", "Spain"),
         Region("BR", "Brasil", "Brazil"),
+        Region("PT", "Portugal", "Portugal"),
         Region("US", "EUA", "USA"),
         Region("GB", "Reino Unido", "UK"),
+        Region("FR", "França", "France"),
+        Region("DE", "Alemanha", "Germany"),
+        Region("IT", "Itália", "Italy"),
     )
 
     val GENRES = listOf(

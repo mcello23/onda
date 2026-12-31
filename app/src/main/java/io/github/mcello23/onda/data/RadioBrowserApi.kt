@@ -5,8 +5,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object RadioBrowserApi {
@@ -52,7 +50,12 @@ object RadioBrowserApi {
                 if (raw.uuid.isBlank()) return@mapNotNull null
                 val cleanUrl = Station.normalizeStreamUrl(raw.urlResolved).ifBlank { Station.normalizeStreamUrl(raw.url) }
                 if (cleanUrl.isBlank()) return@mapNotNull null
-                if (cleanUrl != raw.urlResolved) raw.copy(urlResolved = cleanUrl) else raw
+                val upgradedLogo = Station.upgradeLogoUrl(raw.favicon)
+                if (cleanUrl != raw.urlResolved || upgradedLogo != raw.favicon) {
+                    raw.copy(urlResolved = cleanUrl, favicon = upgradedLogo)
+                } else {
+                    raw
+                }
             }
             .distinctBy { it.streamUrl }
     }
@@ -87,19 +90,7 @@ object RadioBrowserApi {
         return (discovered + fallbackHosts).distinct()
     }
 
-    private fun fetch(url: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 10_000
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code for $url")
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun fetch(url: String): String = NetworkClient.getText(url, connectTimeoutMs = 8_000L, readTimeoutMs = 10_000L)
 
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 }

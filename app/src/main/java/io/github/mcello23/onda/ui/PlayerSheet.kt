@@ -1,6 +1,10 @@
 package io.github.mcello23.onda.ui
 
 import android.content.Intent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
@@ -58,8 +64,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -72,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.AppSettings
 import io.github.mcello23.onda.data.EqPreset
+import io.github.mcello23.onda.data.Monogram
 import io.github.mcello23.onda.playback.AudioFxInfo
 import io.github.mcello23.onda.playback.SleepTimerStatus
 
@@ -97,6 +107,7 @@ fun NowPlayingSheet(
     onNext: () -> Unit,
     onRewind15: () -> Unit,
     onForward30: () -> Unit,
+    onReconnectLive: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
     onFavorite: () -> Unit,
@@ -109,11 +120,26 @@ fun NowPlayingSheet(
     val station = now.station
     val episode = now.podcastEpisode
 
+    val brandTint = remember(station?.displayName, episode?.podcastTitle) {
+        val seedName = episode?.podcastTitle ?: station?.displayName.orEmpty()
+        if (seedName.isNotBlank()) Color(Monogram.color(seedName)) else null
+    }
+    val topGlow = if (brandTint != null) {
+        lerp(MaterialTheme.colorScheme.primaryContainer, brandTint, 0.28f).copy(alpha = 0.48f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
     val bgBrush = Brush.verticalGradient(
         listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            topGlow,
             MaterialTheme.colorScheme.surface,
         )
+    )
+
+    val heroScale by animateFloatAsState(
+        targetValue = if (now.playWhenReady && !now.failed) 1f else 0.94f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "hero_scale",
     )
 
     Column(
@@ -128,43 +154,111 @@ fun NowPlayingSheet(
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Top Technical Status Pill
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
+        // Top Bar: Reconnect Live (radio) + Technical Status Pill + Share
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val topLabel = if (now.isPodcast && episode != null) {
-                if (episode.isDownloaded) "PODCAST · OFFLINE" else "PODCAST"
+            if (!now.isPodcast && station != null) {
+                IconButton(
+                    onClick = onReconnectLive,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = L(lang, "Reconectar ao vivo", "Reconnect live"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             } else {
-                listOf(
-                    L(lang, "AO VIVO", "LIVE"),
-                    station?.qualityBadge.orEmpty(),
-                    settings.bufferProfile.label(lang),
-                ).filter { it.isNotBlank() }.joinToString(" · ")
+                Spacer(Modifier.size(36.dp))
             }
-            Text(
-                topLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            )
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                val topLabel = if (now.isPodcast && episode != null) {
+                    if (episode.isDownloaded) "PODCAST · OFFLINE" else "PODCAST"
+                } else {
+                    listOf(
+                        L(lang, "AO VIVO", "LIVE"),
+                        station?.qualityBadge.orEmpty(),
+                        settings.bufferProfile.label(lang),
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                }
+                Text(
+                    topLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
+
+            IconButton(
+                onClick = {
+                    val shareText = when {
+                        now.isPodcast && episode != null -> "${episode.podcastTitle} — ${episode.title}\n${episode.audioUrl}"
+                        station != null && !now.songTitle.isNullOrBlank() -> "🎵 ${now.songTitle}\n📻 ${station.displayName} (Onda)"
+                        station != null -> "📻 ${station.displayName} (${station.country}) · Onda\n${station.homepage.ifBlank { station.streamUrl }}"
+                        else -> ""
+                    }
+                    if (shareText.isNotBlank()) {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(share, null)) }
+                    }
+                },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Default.Share,
+                    contentDescription = L(lang, "Compartilhar", "Share"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
 
-        // Expressive Rounded Artwork
+        // Expressive Rounded Artwork (shows 600x600 live song album cover + floating station badge when available!)
         val maxArt = minOf(280f, LocalConfiguration.current.screenHeightDp * 0.34f).dp
-        val artMod = Modifier
-            .widthIn(max = maxArt)
-            .fillMaxWidth(0.76f)
-            .aspectRatio(1f)
-            .shadow(14.dp, RoundedCornerShape(28.dp))
+        Box(
+            modifier = Modifier
+                .widthIn(max = maxArt)
+                .fillMaxWidth(0.76f)
+                .aspectRatio(1f)
+                .scale(heroScale),
+        ) {
+            val artMod = Modifier
+                .fillMaxSize()
+                .shadow(16.dp, RoundedCornerShape(28.dp))
 
-        if (now.isPodcast && episode != null) {
-            PodcastArt(episode.podcastArtwork, episode.podcastTitle, artMod, corner = 28.dp)
-        } else if (station != null) {
-            StationArt(station, artMod, corner = 28.dp)
+            if (now.isPodcast && episode != null) {
+                PodcastArt(episode.podcastArtwork, episode.podcastTitle, artMod, corner = 28.dp)
+            } else if (station != null && !now.songArtworkUrl.isNullOrBlank()) {
+                SongCoverArt(now.songArtworkUrl, now.songTitle ?: station.displayName, artMod, corner = 28.dp)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .size(54.dp),
+                ) {
+                    StationArt(station, Modifier.fillMaxSize(), corner = 14.dp)
+                }
+            } else if (station != null) {
+                StationArt(station, artMod, corner = 28.dp)
+            }
         }
 
         Spacer(Modifier.height(22.dp))

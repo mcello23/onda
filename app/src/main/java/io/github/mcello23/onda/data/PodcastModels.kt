@@ -1,12 +1,14 @@
 package io.github.mcello23.onda.data
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import io.github.mcello23.onda.playback.ArtworkProvider
 import kotlinx.serialization.Serializable
 import java.io.File
 
+@Immutable
 @Serializable
 data class PodcastShow(
     val id: String,
@@ -18,6 +20,7 @@ data class PodcastShow(
     val description: String = "",
 )
 
+@Immutable
 @Serializable
 data class PodcastEpisode(
     val id: String,

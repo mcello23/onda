@@ -172,26 +172,51 @@ object StationRepo {
         prefs.edit().putString("lastPlayed", mediaId).apply()
     }
 
-    fun recordSong(station: Station, rawTitle: String) {
+    fun recordSong(station: Station, rawTitle: String, artworkUrl: String = "") {
         val clean = rawTitle.trim()
         if (clean.length < 3 || clean.equals(station.displayName, ignoreCase = true)) return
         val current = _songHistory.value
         val latest = current.firstOrNull()
         if (latest != null && latest.songTitle.equals(clean, ignoreCase = true) && latest.stationUuid == station.uuid) {
+            if (artworkUrl.isNotBlank() && latest.artworkUrl.isBlank()) {
+                attachSongArtwork(station.uuid, clean, artworkUrl)
+            }
             return
         }
+        val previousMatchArt = current.firstOrNull {
+            it.songTitle.equals(clean, ignoreCase = true) && it.artworkUrl.isNotBlank()
+        }?.artworkUrl.orEmpty()
         val entry = SongHistoryEntry(
             id = "${System.currentTimeMillis()}-${clean.hashCode()}",
             songTitle = clean,
             stationName = station.displayName,
             stationUuid = station.uuid,
             timestampMs = System.currentTimeMillis(),
+            artworkUrl = artworkUrl.ifBlank { previousMatchArt },
         )
         val updated = (listOf(entry) + current.filterNot {
             it.songTitle.equals(clean, ignoreCase = true) && it.stationUuid == station.uuid
         }).take(MAX_SONG_HISTORY)
         _songHistory.value = updated
         prefs.edit().putString("songHistory", storageJson.encodeToString(updated)).apply()
+    }
+
+    fun attachSongArtwork(stationUuid: String, rawTitle: String, artworkUrl: String) {
+        if (artworkUrl.isBlank()) return
+        val clean = rawTitle.trim()
+        var changed = false
+        val updated = _songHistory.value.map { entry ->
+            if (entry.stationUuid == stationUuid && entry.songTitle.equals(clean, ignoreCase = true) && entry.artworkUrl != artworkUrl) {
+                changed = true
+                entry.copy(artworkUrl = artworkUrl)
+            } else {
+                entry
+            }
+        }
+        if (changed) {
+            _songHistory.value = updated
+            prefs.edit().putString("songHistory", storageJson.encodeToString(updated)).apply()
+        }
     }
 
     fun clearSongHistory() {

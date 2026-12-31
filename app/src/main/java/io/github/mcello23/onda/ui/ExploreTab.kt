@@ -1,6 +1,7 @@
 package io.github.mcello23.onda.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,21 +12,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +40,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,9 +79,14 @@ fun ExploreTab(
     onSelectGenre: (String?) -> Unit,
     onRetry: () -> Unit,
     onPlay: (Station, String) -> Unit,
+    onPlayRandom: (List<Station>, String) -> Unit,
     onFavorite: (Station) -> Unit,
 ) {
     val focus = LocalFocusManager.current
+    var hdOnly by rememberSaveable { mutableStateOf(false) }
+    val hdStations = remember(results) {
+        (results as? Results.Loaded)?.stations?.filter { it.isHdQuality }.orEmpty()
+    }
 
     Column(Modifier.fillMaxSize()) {
         // Header + Search Bar
@@ -176,7 +193,7 @@ fun ExploreTab(
         ) {
             // Genre Visual Grid (when not searching & no specific genre open)
             if (query.isBlank() && selectedGenreId == null) {
-                item {
+                item(key = "explore_genres", contentType = "genre_grid") {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(
                             L(lang, "Rádios por Gênero Mundial", "World Radio by Genre"),
@@ -191,20 +208,28 @@ fun ExploreTab(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     pair.forEach { genre ->
+                                        val cardShape = RoundedCornerShape(20.dp)
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(68.dp)
-                                                .clip(RoundedCornerShape(20.dp))
+                                                .height(74.dp)
+                                                .clip(cardShape)
                                                 .background(
                                                     Brush.linearGradient(
                                                         listOf(Color(genre.colorStart), Color(genre.colorEnd))
                                                     )
                                                 )
-                                                .clickable { onSelectGenre(genre.id) }
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            contentAlignment = Alignment.BottomStart,
+                                                .border(0.75.dp, Color.White.copy(alpha = 0.16f), cardShape)
+                                                .clickable { onSelectGenre(genre.id) },
                                         ) {
+                                            Box(
+                                                Modifier
+                                                    .size(64.dp)
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 18.dp, y = (-18).dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                            )
                                             Text(
                                                 text = genre.label(lang),
                                                 color = Color.White,
@@ -212,6 +237,9 @@ fun ExploreTab(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                             )
                                         }
                                     }
@@ -226,14 +254,14 @@ fun ExploreTab(
             // Results Section
             when (results) {
                 Results.Loading -> {
-                    item {
+                    item(key = "explore_loading") {
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
                 }
                 is Results.Error -> {
-                    item {
+                    item(key = "explore_error") {
                         Column(
                             Modifier.fillMaxWidth().padding(32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,23 +273,77 @@ fun ExploreTab(
                     }
                 }
                 is Results.Loaded -> {
+                    val displayedStations = if (hdOnly && hdStations.isNotEmpty()) hdStations else results.stations
+
                     if (results.stations.isEmpty()) {
-                        item {
+                        item(key = "explore_empty") {
                             Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                                 Text(L(lang, "Nenhuma rádio encontrada.", "No stations found."), style = MaterialTheme.typography.bodyLarge)
                             }
                         }
                     } else {
-                        item {
-                            Text(
-                                results.header,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-                            )
+                        item(key = "explore_results_header", contentType = "results_header") {
+                            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
+                                Text(
+                                    results.header,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (hdStations.isNotEmpty() && hdStations.size < results.stations.size) {
+                                        FilterChip(
+                                            selected = hdOnly,
+                                            onClick = { hdOnly = !hdOnly },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = {
+                                                Text(
+                                                    "HD 128k+ (${hdStations.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
+                                    if (displayedStations.size > 1) {
+                                        AssistChip(
+                                            onClick = {
+                                                focus.clearFocus()
+                                                onPlayRandom(displayedStations, results.category)
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Shuffle,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    L(lang, "Surpreenda-me", "Surprise me"),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        items(results.stations, key = { "${results.category}-${it.uuid}" }) { station ->
+                        items(
+                            displayedStations,
+                            key = { "${results.category}-${it.uuid}" },
+                            contentType = { "station_row" },
+                        ) { station ->
                             val isCurrent = !now.isPodcast && now.station?.uuid == station.uuid
                             StationRow(
                                 station = station,

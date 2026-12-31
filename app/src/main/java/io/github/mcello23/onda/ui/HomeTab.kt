@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +64,7 @@ import io.github.mcello23.onda.data.Region
 import io.github.mcello23.onda.data.SongHistoryEntry
 import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.countryFlag
+import io.github.mcello23.onda.playback.SleepTimerStatus
 
 @Composable
 fun HomeTab(
@@ -77,10 +80,12 @@ fun HomeTab(
     worldRockStations: List<Station>,
     songHistory: List<SongHistoryEntry>,
     now: NowPlaying,
+    sleepTimer: SleepTimerStatus,
     favoriteIds: Set<String>,
     onSelectCountry: (String) -> Unit,
     onOpenCountryPicker: () -> Unit,
     onPlayStation: (Station, String) -> Unit,
+    onPlayRandomCountry: () -> Unit,
     onPlayPodcast: (PodcastEpisode) -> Unit,
     onToggleFavorite: (Station) -> Unit,
     onToggleFavoritesCollapsed: () -> Unit,
@@ -88,6 +93,7 @@ fun HomeTab(
     onOpenExploreCountry: () -> Unit,
     onOpenWorldRock: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
     onOpenAddCustom: () -> Unit,
 ) {
     val chevronRotation by animateFloatAsState(
@@ -101,7 +107,7 @@ fun HomeTab(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         // Header
-        item {
+        item(key = "home_header", contentType = "header") {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -120,6 +126,34 @@ fun HomeTab(
                         fontWeight = FontWeight.ExtraBold,
                     )
                 }
+                if (sleepTimer.active) {
+                    Surface(
+                        onClick = onOpenSleepTimer,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.padding(end = 4.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Bedtime,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (sleepTimer.endOfEpisode) L(lang, "Fim ep.", "End ep.")
+                                else formatDurationMs(sleepTimer.remainingMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = onOpenAddCustom, modifier = Modifier.testTag("home_add_custom")) {
                     Icon(Icons.Default.Add, contentDescription = L(lang, "Adicionar rádio", "Add radio"))
                 }
@@ -130,12 +164,12 @@ fun HomeTab(
         }
 
         // Quick Country Chips
-        item {
+        item(key = "home_countries", contentType = "country_chips") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(regions, key = { it.code }) { r ->
+                items(regions, key = { it.code }, contentType = { "region_chip" }) { r ->
                     val selected = homeCountry.equals(r.code, ignoreCase = true)
                     FilterChip(
                         selected = selected,
@@ -148,7 +182,7 @@ fun HomeTab(
                         ),
                     )
                 }
-                item {
+                item(key = "more_countries") {
                     val isCustomCountry = regions.none { it.code.equals(homeCountry, ignoreCase = true) }
                     FilterChip(
                         selected = isCustomCountry,
@@ -168,7 +202,7 @@ fun HomeTab(
         }
 
         // Collapsible Favorites Strip (Option A) — 1 compact horizontal row + See all → Favorites tab
-        item {
+        item(key = "home_favorites", contentType = "favorites_card") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -294,7 +328,7 @@ fun HomeTab(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.testTag("home_favorites_strip"),
                             ) {
-                                items(favorites, key = { "fav-strip-${it.uuid}" }) { station ->
+                                items(favorites, key = { "fav-strip-${it.uuid}" }, contentType = { "fav_tile" }) { station ->
                                     val isCurrent = !now.isPodcast && now.station?.uuid == station.uuid
                                     val isPlaying = isCurrent && now.playWhenReady
                                     Column(
@@ -319,6 +353,7 @@ fun HomeTab(
                                                         modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
                                                     ) {
                                                         AnimatedEqualizerBars(
+                                                            playing = !now.buffering,
                                                             modifier = Modifier.padding(4.dp).size(11.dp),
                                                         )
                                                     }
@@ -347,7 +382,7 @@ fun HomeTab(
 
         // Continue Listening (Podcasts in progress / downloaded)
         if (continuePodcasts.isNotEmpty()) {
-            item {
+            item(key = "home_continue_podcasts", contentType = "continue_podcasts") {
                 Column {
                     Text(
                         L(lang, "Continuar Ouvindo · Podcasts", "Continue Listening · Podcasts"),
@@ -360,7 +395,7 @@ fun HomeTab(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(continuePodcasts.take(6), key = { it.id }) { ep ->
+                        items(continuePodcasts.take(6), key = { it.id }, contentType = { "podcast_card" }) { ep ->
                             Surface(
                                 onClick = { onPlayPodcast(ep) },
                                 shape = RoundedCornerShape(22.dp),
@@ -418,8 +453,8 @@ fun HomeTab(
             }
         }
 
-        // Top Stations for Active Country — 2 rows × 3 columns (6 stations) + See all
-        item {
+        // Top Stations for Active Country — 2 rows × 3 columns (6 stations) + Surprise + See all
+        item(key = "home_top_country", contentType = "top_grid") {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -431,6 +466,19 @@ fun HomeTab(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
+                    if (homeStations.size > 1) {
+                        IconButton(
+                            onClick = onPlayRandomCountry,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Shuffle,
+                                contentDescription = L(lang, "Rádio aleatória", "Surprise station"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = onOpenExploreCountry,
                         modifier = Modifier.testTag("home_top_stations_see_all"),
@@ -449,6 +497,7 @@ fun HomeTab(
                         ) {
                             rowStations.forEach { station ->
                                 val isCurrent = !now.isPodcast && now.station?.uuid == station.uuid
+                                val isPlaying = isCurrent && now.playWhenReady
                                 Surface(
                                     onClick = { onPlayStation(station, cat) },
                                     shape = RoundedCornerShape(20.dp),
@@ -460,9 +509,22 @@ fun HomeTab(
                                     Column(Modifier.padding(8.dp)) {
                                         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
                                             StationArt(station, Modifier.fillMaxSize(), corner = 14.dp)
+                                            if (isPlaying) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                                                    modifier = Modifier.align(Alignment.TopStart).padding(5.dp),
+                                                ) {
+                                                    AnimatedEqualizerBars(
+                                                        playing = !now.buffering,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp).size(11.dp),
+                                                    )
+                                                }
+                                            }
                                             if (station.qualityBadge.isNotBlank()) {
                                                 QualityPill(
                                                     station.qualityBadge,
+                                                    highlightHd = station.isHdQuality,
                                                     modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
                                                 )
                                             }
@@ -476,7 +538,7 @@ fun HomeTab(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            station.tags.split(',').firstOrNull()?.trim().orEmpty().ifBlank { station.country },
+                                            station.primaryGenreTag.ifBlank { station.country },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -495,7 +557,7 @@ fun HomeTab(
         }
 
         // Best Rock Stations in the World
-        item {
+        item(key = "home_world_rock_header", contentType = "section_header") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -512,7 +574,7 @@ fun HomeTab(
             }
         }
 
-        items(worldRockStations.take(6), key = { "rock-${it.uuid}" }) { station ->
+        items(worldRockStations.take(6), key = { "rock-${it.uuid}" }, contentType = { "station_row" }) { station ->
             val isCurrent = !now.isPodcast && now.station?.uuid == station.uuid
             StationRow(
                 station = station,
@@ -526,7 +588,7 @@ fun HomeTab(
 
         // Recent Stations Carousel
         if (recent.isNotEmpty()) {
-            item {
+            item(key = "home_recent", contentType = "recent_row") {
                 Column {
                     Text(
                         L(lang, "Ouvidas Recentemente", "Recently Played"),
@@ -539,7 +601,7 @@ fun HomeTab(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(recent.take(10), key = { "rec-${it.uuid}" }) { station ->
+                        items(recent.take(10), key = { "rec-${it.uuid}" }, contentType = { "recent_chip" }) { station ->
                             Surface(
                                 onClick = { onPlayStation(station, Library.RECENT) },
                                 shape = RoundedCornerShape(18.dp),
@@ -566,21 +628,35 @@ fun HomeTab(
             }
         }
 
-        // Discovered Songs Banner
+        // Discovered Songs Banner (with live 600px album cover art when available!)
         if (songHistory.isNotEmpty()) {
-            item {
+            item(key = "home_last_song", contentType = "song_banner") {
                 val latest = songHistory.first()
                 Surface(
                     onClick = onOpenHistory,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
                 ) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (latest.artworkUrl.isNotBlank()) {
+                            SongCoverArt(latest.artworkUrl, latest.songTitle, Modifier.size(54.dp), corner = 14.dp)
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                modifier = Modifier.size(50.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                                }
+                            }
+                        }
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            val rel = formatRelativeTime(latest.timestampMs, lang)
                             Text(
-                                L(lang, "Última música identificada", "Last identified song"),
+                                listOf(L(lang, "Última música identificada", "Last identified song"), rel)
+                                    .filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
@@ -595,6 +671,8 @@ fun HomeTab(
                                 "${latest.stationName} · ${L(lang, "Abrir no Spotify / YT Music", "Open in Spotify / YT Music")}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

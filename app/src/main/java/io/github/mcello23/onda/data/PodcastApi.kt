@@ -3,16 +3,12 @@ package io.github.mcello23.onda.data
 import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.xmlpull.v1.XmlPullParser
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 
@@ -46,7 +42,7 @@ object PodcastApi {
                 id = "it-${item.collectionId}",
                 title = item.collectionName.trim(),
                 author = item.artistName.trim(),
-                artworkUrl = item.artworkUrl600.ifBlank { item.artworkUrl100 },
+                artworkUrl = Station.upgradeLogoUrl(item.artworkUrl600.ifBlank { item.artworkUrl100 }),
                 feedUrl = item.feedUrl.trim(),
                 genre = item.primaryGenreName.trim(),
             )
@@ -93,34 +89,13 @@ object PodcastApi {
         return parseRss(show, parser, limit)
     }
 
-    private fun streamRss(show: PodcastShow, limit: Int): List<PodcastEpisode> {
-        var url = URL(show.feedUrl)
-        repeat(5) {
-            val conn = url.openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 10_000
-                conn.readTimeout = 15_000
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", RadioBrowserApi.USER_AGENT)
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val loc = conn.getHeaderField("Location") ?: throw IOException("Redirect without location")
-                    url = URL(url, loc)
-                    return@repeat
-                }
-                if (code !in 200..299) throw IOException("HTTP $code for $url")
-                return conn.inputStream.buffered(16 * 1024).use { input ->
-                    val parser = Xml.newPullParser()
-                    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-                    parser.setInput(input, null)
-                    parseRss(show, parser, limit)
-                }
-            } finally {
-                conn.disconnect()
-            }
+    private fun streamRss(show: PodcastShow, limit: Int): List<PodcastEpisode> =
+        NetworkClient.stream(show.feedUrl, connectTimeoutMs = 10_000L, readTimeoutMs = 15_000L) { input ->
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(input, null)
+            parseRss(show, parser, limit)
         }
-        throw IOException("Too many redirects for ${show.feedUrl}")
-    }
 
     private fun parseRss(show: PodcastShow, parser: XmlPullParser, limit: Int): List<PodcastEpisode> {
         val episodes = mutableListOf<PodcastEpisode>()
@@ -237,29 +212,8 @@ object PodcastApi {
         }
     }
 
-    private fun fetchText(urlStr: String): String {
-        var url = URL(urlStr)
-        repeat(5) {
-            val conn = url.openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 10_000
-                conn.readTimeout = 15_000
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", RadioBrowserApi.USER_AGENT)
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val loc = conn.getHeaderField("Location") ?: throw IOException("Redirect without location")
-                    url = URL(url, loc)
-                    return@repeat
-                }
-                if (code !in 200..299) throw IOException("HTTP $code for $url")
-                return conn.inputStream.bufferedReader().use { it.readText() }
-            } finally {
-                conn.disconnect()
-            }
-        }
-        throw IOException("Too many redirects for $urlStr")
-    }
+    private fun fetchText(urlStr: String): String =
+        NetworkClient.getText(urlStr, connectTimeoutMs = 10_000L, readTimeoutMs = 15_000L)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 

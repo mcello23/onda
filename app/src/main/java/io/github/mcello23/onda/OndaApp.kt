@@ -10,17 +10,17 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import io.github.mcello23.onda.data.AppSettingsStore
 import io.github.mcello23.onda.data.AppUpdater
+import io.github.mcello23.onda.data.NetworkClient
 import io.github.mcello23.onda.data.PodcastRepo
-import io.github.mcello23.onda.data.RadioBrowserApi
+import io.github.mcello23.onda.data.SongArtworkResolver
 import io.github.mcello23.onda.data.StationRepo
 import io.github.mcello23.onda.playback.ArtworkProvider
 import io.github.mcello23.onda.widget.WidgetUpdater
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 class OndaApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        NetworkClient.init(this)
         AppSettingsStore.init(this)
         ArtworkProvider.init(this)
         StationRepo.init(this)
@@ -29,26 +29,12 @@ class OndaApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("User-Agent", RadioBrowserApi.USER_AGENT)
-                    .header("Accept", "image/webp,image/png,image/jpeg,image/svg+xml,image/*,*/*;q=0.8")
-                    .build()
-                chain.proceed(req)
-            }
-            .build()
-
         val maxCacheBytes = (Runtime.getRuntime().maxMemory() * 0.08).toLong()
             .coerceIn(8L * 1024 * 1024, 24L * 1024 * 1024)
             .toInt()
 
         return ImageLoader.Builder(this)
-            .okHttpClient(okHttp)
+            .okHttpClient { NetworkClient.newImageClient() }
             .components { add(SvgDecoder.Factory()) }
             .allowRgb565(true)
             .bitmapFactoryMaxParallelism(3)
@@ -79,6 +65,8 @@ class OndaApp : Application(), ImageLoaderFactory {
         if (lowRunning || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             StationRepo.trimMemory()
             PodcastRepo.trimMemory()
+            SongArtworkResolver.trimMemory()
+            NetworkClient.trimMemory()
         }
     }
 
@@ -87,6 +75,8 @@ class OndaApp : Application(), ImageLoaderFactory {
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
         StationRepo.trimMemory()
         PodcastRepo.trimMemory()
+        SongArtworkResolver.trimMemory()
         WidgetUpdater.trimMemory()
+        NetworkClient.trimMemory()
     }
 }

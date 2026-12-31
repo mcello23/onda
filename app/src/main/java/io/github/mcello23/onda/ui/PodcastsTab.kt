@@ -46,6 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,8 +86,8 @@ fun PodcastsTab(
 ) {
     val focus = LocalFocusManager.current
     var section by rememberSaveable { mutableIntStateOf(0) } // 0 = Discover, 1 = Subscriptions, 2 = Offline
-    val downloaded = savedEpisodes.filter { it.isDownloaded }
-    val continueList = savedEpisodes.filter { it.positionMs > 2_000L && !it.completed }
+    val downloaded = remember(savedEpisodes) { savedEpisodes.filter { it.isDownloaded } }
+    val continueList = remember(savedEpisodes) { savedEpisodes.filter { it.positionMs > 2_000L && !it.completed } }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {

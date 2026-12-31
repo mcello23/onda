@@ -35,6 +35,7 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
@@ -53,8 +54,10 @@ import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.AppSettingsStore
 import io.github.mcello23.onda.data.BufferProfile
 import io.github.mcello23.onda.data.Library
+import io.github.mcello23.onda.data.NetworkClient
 import io.github.mcello23.onda.data.PodcastRepo
 import io.github.mcello23.onda.data.RadioBrowserApi
+import io.github.mcello23.onda.data.SongArtworkResolver
 import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.StationRepo
 import io.github.mcello23.onda.widget.WidgetUpdater
@@ -146,6 +149,8 @@ class PlaybackService : MediaLibraryService() {
     private var sleepTimerJob: Job? = null
     private var sleepEndOfEpisode = false
     private var podcastProgressJob: Job? = null
+    private var songArtworkJob: Job? = null
+    private var currentSongArtUrl: String? = null
 
     private val retry = Runnable {
         if (player.playWhenReady && player.playbackState == Player.STATE_IDLE && player.currentMediaItem != null) {
@@ -156,6 +161,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        NetworkClient.init(this)
         AppSettingsStore.init(this)
         ArtworkProvider.init(this)
         StationRepo.init(this)
@@ -566,7 +572,11 @@ class PlaybackService : MediaLibraryService() {
         }
         val artUri = when {
             isPod && ep != null -> ArtworkProvider.uriFor(ep.podcastArtwork, ep.podcastTitle)
-            station != null -> ArtworkProvider.uriFor(station.favicon, station.displayName, station.fallbackLogoUrl)
+            station != null -> {
+                val primary = currentSongArtUrl ?: station.primaryLogoUrl
+                val fallback = if (currentSongArtUrl != null) station.primaryLogoUrl else station.fallbackLogoUrl
+                ArtworkProvider.uriFor(primary, station.displayName, fallback)
+            }
             else -> null
         }
         WidgetUpdater.updateAll(
@@ -689,6 +699,8 @@ class PlaybackService : MediaLibraryService() {
             retries = 0
             triedVariantUrls.clear()
             retriedFlippedMimeUrls.clear()
+            songArtworkJob?.cancel()
+            currentSongArtUrl = null
             handler.removeCallbacks(retry)
 
             if (Library.isPodcastEpisode(id)) {
@@ -720,10 +732,31 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onMetadata(metadata: Metadata) {
             if (isCurrentPodcast()) return
+            var icyTitle: String? = null
+            var id3Title: String? = null
+            var id3Artist: String? = null
             for (i in 0 until metadata.length()) {
-                val entry = metadata.get(i)
-                if (entry is IcyInfo) applyStreamTitle(entry.title)
+                when (val entry = metadata.get(i)) {
+                    is IcyInfo -> {
+                        if (!entry.title.isNullOrBlank()) icyTitle = entry.title
+                    }
+                    is TextInformationFrame -> {
+                        val v = entry.values.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                        when (entry.id.uppercase()) {
+                            "TIT2", "TT2" -> if (v != null) id3Title = v
+                            "TPE1", "TP1" -> if (v != null) id3Artist = v
+                        }
+                    }
+                }
             }
+            val combined = when {
+                !icyTitle.isNullOrBlank() -> icyTitle
+                !id3Title.isNullOrBlank() && !id3Artist.isNullOrBlank() && !id3Title.contains(" - ") ->
+                    "$id3Artist - $id3Title"
+                !id3Title.isNullOrBlank() -> id3Title
+                else -> return
+            }
+            applyStreamTitle(combined)
         }
     }
 
@@ -749,15 +782,60 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val station = currentStation() ?: return
         val song = raw?.trim()?.takeIf { it.length > 2 && !it.equals(station.displayName, ignoreCase = true) }
-        if (song != null) StationRepo.recordSong(station, song)
+        val cachedCover = song?.let(SongArtworkResolver::cached)
+        currentSongArtUrl = cachedCover
+        if (song != null) {
+            StationRepo.recordSong(station, song, cachedCover.orEmpty())
+        }
+
         val title = song ?: station.displayName
         val artist = if (song != null) station.displayName else station.subtitle
-        if (item.mediaMetadata.title?.toString() == title && item.mediaMetadata.artist?.toString() == artist) return
-        val updated = item.buildUpon()
-            .setMediaMetadata(item.mediaMetadata.buildUpon().setTitle(title).setArtist(artist).build())
-            .build()
-        player.replaceMediaItem(player.currentMediaItemIndex, updated)
-        updateWidget()
+        val artUri = if (cachedCover != null) {
+            ArtworkProvider.uriFor(cachedCover, station.displayName, station.primaryLogoUrl)
+        } else {
+            val secondary = station.favicon.trim().takeIf { it.isNotBlank() && it != station.primaryLogoUrl }
+                ?: station.fallbackLogoUrl
+            ArtworkProvider.uriFor(station.primaryLogoUrl, station.displayName, secondary)
+        }
+
+        if (item.mediaMetadata.title?.toString() != title ||
+            item.mediaMetadata.artist?.toString() != artist ||
+            item.mediaMetadata.artworkUri != artUri
+        ) {
+            val updated = item.buildUpon()
+                .setMediaMetadata(
+                    item.mediaMetadata.buildUpon()
+                        .setTitle(title)
+                        .setArtist(artist)
+                        .setArtworkUri(artUri)
+                        .build()
+                )
+                .build()
+            player.replaceMediaItem(player.currentMediaItemIndex, updated)
+            updateWidget()
+        }
+
+        songArtworkJob?.cancel()
+        if (song != null && cachedCover == null) {
+            val stationUuid = station.uuid
+            val stationName = station.displayName
+            val stationLogo = station.primaryLogoUrl
+            songArtworkJob = scope.launch {
+                val resolvedCover = SongArtworkResolver.resolve(song, stationName) ?: return@launch
+                StationRepo.attachSongArtwork(stationUuid, song, resolvedCover)
+                val curItem = player.currentMediaItem ?: return@launch
+                val curSt = currentStation() ?: return@launch
+                if (curSt.uuid == stationUuid && curItem.mediaMetadata.title?.toString() == song) {
+                    currentSongArtUrl = resolvedCover
+                    val coverUri = ArtworkProvider.uriFor(resolvedCover, stationName, stationLogo)
+                    val withCover = curItem.buildUpon()
+                        .setMediaMetadata(curItem.mediaMetadata.buildUpon().setArtworkUri(coverUri).build())
+                        .build()
+                    player.replaceMediaItem(player.currentMediaItemIndex, withCover)
+                    updateWidget()
+                }
+            }
+        }
     }
 
     // ==================== ANDROID AUTO HD BROWSE TREE ====================

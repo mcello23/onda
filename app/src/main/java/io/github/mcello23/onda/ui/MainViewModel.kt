@@ -26,6 +26,8 @@ import io.github.mcello23.onda.data.PodcastRepo
 import io.github.mcello23.onda.data.PodcastShow
 import io.github.mcello23.onda.data.Region
 import io.github.mcello23.onda.data.SeedColor
+import androidx.compose.runtime.Immutable
+import io.github.mcello23.onda.data.SongArtworkResolver
 import io.github.mcello23.onda.data.SongHistoryEntry
 import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.StationRepo
@@ -39,6 +41,7 @@ import io.github.mcello23.onda.playback.SleepTimerState
 import io.github.mcello23.onda.playback.SleepTimerStatus
 import io.github.mcello23.onda.widget.WidgetUpdater
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,10 +52,12 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@Immutable
 data class NowPlaying(
     val station: Station? = null,
     val podcastEpisode: PodcastEpisode? = null,
     val songTitle: String? = null,
+    val songArtworkUrl: String? = null,
     val playWhenReady: Boolean = false,
     val buffering: Boolean = false,
     val failed: Boolean = false,
@@ -223,15 +228,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // Live ticker for podcast seek bar
+        // React immediately when live radio song album art resolves
         viewModelScope.launch {
-            while (isActive) {
-                delay(500L)
-                val c = controller
-                if (c != null && c.playWhenReady && Library.isPodcastEpisode(c.currentMediaItem?.mediaId)) {
-                    refresh()
+            SongArtworkResolver.liveArtwork.collect {
+                if (_now.value.songTitle != null) refresh()
+            }
+        }
+    }
+
+    private var podcastTickerJob: Job? = null
+
+    private fun syncPodcastTicker(shouldRun: Boolean) {
+        if (shouldRun) {
+            if (podcastTickerJob?.isActive == true) return
+            podcastTickerJob = viewModelScope.launch {
+                while (isActive) {
+                    delay(1_000L)
+                    val c = controller
+                    if (c != null && c.playWhenReady && Library.isPodcastEpisode(c.currentMediaItem?.mediaId)) {
+                        refresh()
+                    } else {
+                        break
+                    }
                 }
             }
+        } else {
+            podcastTickerJob?.cancel()
+            podcastTickerJob = null
         }
     }
 
@@ -405,6 +428,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun forward30() = sendCommand(PlaybackService.ACTION_FORWARD_30)
 
+    fun reconnectLive() = sendCommand(PlaybackService.ACTION_RECONNECT_LIVE)
+
+    fun playRandomFrom(stations: List<Station>, category: String) {
+        if (stations.isEmpty()) return
+        val currentUuid = _now.value.station?.uuid
+        val candidates = stations.filter { it.uuid != currentUuid }.ifEmpty { stations }
+        val hdCandidates = candidates.filter { it.isHdQuality }.ifEmpty { candidates }
+        play(hdCandidates.random(), category)
+    }
+
     fun setPodcastSpeed(speed: Float) {
         AppSettingsStore.update { it.copy(podcastSpeed = speed) }
         sendCommand(PlaybackService.ACTION_SET_SPEED, Bundle().apply { putFloat(PlaybackService.EXTRA_SPEED, speed) })
@@ -528,13 +561,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val podcastEp = podId?.let { PodcastRepo.cachedEpisode(it) ?: PodcastRepo.savedEpisodes.value.firstOrNull { e -> e.id == it } }
         val station = if (podcastEp == null) mediaId?.let(Library::parse)?.second?.let(StationRepo::cached) else null
         val title = c.mediaMetadata.title?.toString()
-        val pos = c.currentPosition.coerceAtLeast(0L)
-        val dur = c.duration.takeIf { it > 0L } ?: podcastEp?.durationMs ?: 0L
+        val song = if (station != null) title?.takeIf { it != station.displayName } else null
+        val songArt = song?.let { s ->
+            SongArtworkResolver.cached(s)
+                ?: StationRepo.songHistory.value.firstOrNull {
+                    it.songTitle.equals(s, ignoreCase = true) && it.artworkUrl.isNotBlank()
+                }?.artworkUrl
+        }
+        val isPod = podcastEp != null
+        val pos = if (isPod) c.currentPosition.coerceAtLeast(0L) else 0L
+        val dur = if (isPod) (c.duration.takeIf { it > 0L } ?: podcastEp?.durationMs ?: 0L) else 0L
+
+        syncPodcastTicker(isPod && c.playWhenReady)
 
         _now.value = NowPlaying(
             station = station,
             podcastEpisode = podcastEp,
-            songTitle = if (station != null) title?.takeIf { it != station.displayName } else null,
+            songTitle = song,
+            songArtworkUrl = songArt,
             playWhenReady = c.playWhenReady,
             buffering = c.playbackState == Player.STATE_BUFFERING,
             failed = c.playerError != null,
@@ -547,6 +591,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        podcastTickerJob?.cancel()
         controller?.removeListener(listener)
         MediaController.releaseFuture(controllerFuture)
     }

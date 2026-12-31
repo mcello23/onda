@@ -74,3 +74,20 @@ fun formatDurationMs(ms: Long): String {
     val secs = totalSec % 60L
     return if (hours > 0L) "%d:%02d:%02d".format(hours, mins, secs) else "%d:%02d".format(mins, secs)
 }
+
+fun formatRelativeTime(timestampMs: Long, lang: AppLanguage, nowMs: Long = System.currentTimeMillis()): String {
+    if (timestampMs <= 0L) return ""
+    val diffMin = ((nowMs - timestampMs).coerceAtLeast(0L)) / 60_000L
+    return when {
+        diffMin < 1L -> L(lang, "agora", "just now")
+        diffMin < 60L -> L(lang, "há ${diffMin} min", "${diffMin}m ago")
+        diffMin < 24L * 60L -> {
+            val h = diffMin / 60L
+            L(lang, "há ${h}h", "${h}h ago")
+        }
+        else -> {
+            val d = diffMin / (24L * 60L)
+            L(lang, "há ${d}d", "${d}d ago")
+        }
+    }
+}

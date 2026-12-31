@@ -15,7 +15,7 @@
   "stationuuid": "onda-br-kiss-fm",
   "name": "Kiss FM 92.5",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFM_ADP.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/pt/4/46/Logotipo_da_Kiss_FM.png",
+  "favicon": "https://cdn-profiles.tunein.com/s8334/images/logog.png",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,classic rock,rock",
@@ -129,7 +129,7 @@
   "stationuuid": "onda-br-cbn-sp",
   "name": "CBN São Paulo 90.5",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/CBN_SPAAC.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/CBN_logo.svg/960px-CBN_logo.svg.png",
+  "favicon": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts122/v4/91/5e/3b/915e3b8d-1da3-09c3-6011-dbf91a87a4ff/mza_11037819888981052653.png/600x600bb.jpg",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,news,talk",
@@ -185,7 +185,7 @@
   "stationuuid": "onda-us-kexp",
   "name": "KEXP 90.3 Seattle",
   "url_resolved": "https://kexp.streamguys1.com/kexp160.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/dd/KEXP_logo_%28black_on_orange%29.svg/500px-KEXP_logo_%28black_on_orange%29.svg.png",
+  "favicon": "https://cdn-profiles.tunein.com/s32537/images/logog.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "seattle,indie,alternative",
@@ -197,7 +197,7 @@
   "stationuuid": "onda-us-npr",
   "name": "NPR 24 Hour Program Stream",
   "url_resolved": "https://npr-ice.streamguys1.com/live.mp3",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/NPR_new_logo.svg/960px-NPR_new_logo.svg.png",
+  "favicon": "https://media.npr.org/chrome_svg/npr-logo.svg",
   "country": "United States",
   "countrycode": "US",
   "tags": "news,talk",
@@ -221,7 +221,7 @@
   "stationuuid": "onda-us-kqed",
   "name": "KQED 88.5 FM San Francisco",
   "url_resolved": "https://hls.kqed.org/hls/kqed_app/playlist.m3u8",
-  "favicon": "https://ww2.kqed.org/app/uploads/2020/02/KQED-OG-Image@1x.png",
+  "favicon": "https://cdn-profiles.tunein.com/s34804/images/logog.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "san francisco,news,talk",
@@ -281,7 +281,7 @@
   "stationuuid": "onda-us-wxpn",
   "name": "WXPN 88.5 Philadelphia",
   "url_resolved": "https://wxpn.xpn.org/xpnmp3hi",
-  "favicon": "https://xpn-recast.streamguys1.com/content/xpn/20220406043338-player_wxpn_full.jpg",
+  "favicon": "https://cdn-radiotime-logos.tunein.com/s29699g.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "philadelphia,aaa,indie",
@@ -581,7 +581,7 @@
   "stationuuid": "onda-es-rock-fm",
   "name": "Rock FM",
   "url_resolved": "https://rockfm-barcelona.flumotion.com/playlist.m3u8",
-  "favicon": "https://cdn-profiles.tunein.com/s310300/images/logoq.jpg?t=1759242118000",
+  "favicon": "https://cdn-profiles.tunein.com/s310300/images/logog.jpg?t=1759242118000",
   "homepage": "https://www.rockfm.fm",
   "country": "Spain",
   "countrycode": "ES",
@@ -754,7 +754,7 @@
   "stationuuid": "onda-es-cadena-100",
   "name": "Cadena 100",
   "url_resolved": "https://cadena100bcn-cope.flumotion.com/playlist.m3u8",
-  "favicon": "https://www.cadena100.es/estaticos/apple-touch-icon-192x192.png",
+  "favicon": "https://cdn-profiles.tunein.com/s6051/images/logog.jpg",
   "homepage": "https://www.cadena100.es",
   "country": "Spain",
   "countrycode": "ES",
@@ -802,7 +802,7 @@
   "stationuuid": "onda-es-kiss-fm",
   "name": "Kiss FM España",
   "url_resolved": "https://bbkissfm.kissfmradio.cires21.com/bbkissfm.mp3",
-  "favicon": "https://cdn-profiles.tunein.com/s6055/images/logoq.jpg?t=1678104441000",
+  "favicon": "https://cdn-profiles.tunein.com/s6055/images/logog.jpg?t=1678104441000",
   "homepage": "https://www.kissfm.es",
   "country": "Spain",
   "countrycode": "ES",
@@ -836,7 +836,7 @@
   "stationuuid": "onda-es-rac1",
   "name": "RAC1",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
-  "favicon": "https://cdn-profiles.tunein.com/s18296/images/logoq.jpg?t=1",
+  "favicon": "https://cdn-profiles.tunein.com/s18296/images/logog.jpg?t=1",
   "homepage": "https://www.rac1.cat",
   "country": "Spain",
   "countrycode": "ES",
@@ -980,5 +980,102 @@
   "codec": "AAC",
   "bitrate": 192,
   "hls": 0
+ },
+ {
+  "stationuuid": "onda-pt-comercial",
+  "name": "Rádio Comercial",
+  "url_resolved": "https://stream-hls.bauermedia.pt/comercial.aac/playlist.m3u8",
+  "favicon": "https://cdn-profiles.tunein.com/s24998/images/logog.png",
+  "homepage": "https://radiocomercial.pt",
+  "country": "Portugal",
+  "countrycode": "PT",
+  "tags": "lisbon,pop,hits",
+  "codec": "AAC",
+  "bitrate": 128,
+  "hls": 1
+ },
+ {
+  "stationuuid": "onda-pt-antena-1",
+  "name": "RTP Antena 1",
+  "url_resolved": "https://streaming-live.rtp.pt/liveradio/antena180a/playlist.m3u8",
+  "favicon": "https://www.celsoazevedo.com/files/2022/antena-1.png",
+  "homepage": "https://www.rtp.pt/antena1",
+  "country": "Portugal",
+  "countrycode": "PT",
+  "tags": "lisbon,news,talk,portuguese",
+  "codec": "AAC",
+  "bitrate": 169,
+  "hls": 1,
+  "variants": [
+   {
+    "url": "https://radiocast.rtp.pt/antena180a.mp3",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
+ },
+ {
+  "stationuuid": "onda-pt-antena-3",
+  "name": "RTP Antena 3",
+  "url_resolved": "https://streaming-live.rtp.pt/liveradio/antena380a/playlist.m3u8",
+  "favicon": "https://cdn-images.rtp.pt/common/img/channels/logos/color/horizontal/1-143718101410.png?q=90&v=3&w=600",
+  "homepage": "https://www.rtp.pt/antena3",
+  "country": "Portugal",
+  "countrycode": "PT",
+  "tags": "lisbon,indie,alternative,rock",
+  "codec": "AAC",
+  "bitrate": 178,
+  "hls": 1,
+  "variants": [
+   {
+    "url": "https://radiocast.rtp.pt/antena380a.mp3",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
+ },
+ {
+  "stationuuid": "onda-pt-m80",
+  "name": "M80 Rádio",
+  "url_resolved": "https://stream-hls.bauermedia.pt/m80.aac/playlist.m3u8",
+  "favicon": "https://cdn-profiles.tunein.com/s104260/images/logog.png",
+  "homepage": "https://m80.pt",
+  "country": "Portugal",
+  "countrycode": "PT",
+  "tags": "lisbon,80s,classic hits,classic rock",
+  "codec": "AAC",
+  "bitrate": 128,
+  "hls": 1,
+  "variants": [
+   {
+    "url": "https://stream-icy.bauermedia.pt/m80nacional.aac",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
+ },
+ {
+  "stationuuid": "onda-pt-rfm",
+  "name": "RFM Portugal",
+  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RFM.mp3",
+  "favicon": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts126/v4/ad/83/24/ad832436-3091-b259-65c0-ec6823aa3ce8/mza_1549218370163075841.jpg/600x600bb.jpg",
+  "homepage": "https://rfm.sapo.pt",
+  "country": "Portugal",
+  "countrycode": "PT",
+  "tags": "lisbon,pop,adult contemporary",
+  "codec": "MP3",
+  "bitrate": 128,
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RFMAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 64,
+    "hls": 0
+   }
+  ]
  }
 ]

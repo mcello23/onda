@@ -44,6 +44,7 @@ class StationRepoTest {
 
         assertTrue("Expected Spain curated stations", curated.any { it.countrycode == "ES" })
         assertTrue("Expected Brazil curated stations", curated.any { it.countrycode == "BR" })
+        assertTrue("Expected Portugal curated stations", curated.any { it.countrycode == "PT" })
         assertTrue("Expected curated rock stations", StationRepo.curatedForGenre("rock").isNotEmpty())
     }
 

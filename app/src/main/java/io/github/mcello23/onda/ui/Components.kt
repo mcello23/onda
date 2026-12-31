@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,58 +93,107 @@ private const val MIN_UI_LOGO_PX = 128f
 
 @Composable
 fun StationArt(station: Station, modifier: Modifier, corner: Dp = 16.dp) {
-    val urls = remember(station.favicon, station.fallbackLogoUrl) {
-        listOf(station.favicon.trim(), station.fallbackLogoUrl.trim())
-            .filter { it.startsWith("http://") || it.startsWith("https://") }
+    val urls = remember(station.primaryLogoUrl, station.favicon, station.fallbackLogoUrl) {
+        listOf(station.primaryLogoUrl, station.favicon.trim(), station.fallbackLogoUrl)
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
             .distinct()
     }
-    ResilientArtwork(urls = urls, name = station.displayName, modifier = modifier, corner = corner)
+    ResilientArtwork(
+        urls = urls,
+        name = station.displayName,
+        modifier = modifier,
+        corner = corner,
+        preferFullBleed = false,
+    )
 }
 
 @Composable
 fun PodcastArt(artworkUrl: String, title: String, modifier: Modifier, corner: Dp = 16.dp) {
     val urls = remember(artworkUrl) {
-        listOf(artworkUrl.trim()).filter { it.startsWith("http://") || it.startsWith("https://") }
+        listOf(Station.upgradeLogoUrl(artworkUrl))
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
     }
-    ResilientArtwork(urls = urls, name = title, modifier = modifier, corner = corner)
+    ResilientArtwork(
+        urls = urls,
+        name = title,
+        modifier = modifier,
+        corner = corner,
+        preferFullBleed = true,
+    )
 }
 
 @Composable
-private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifier, corner: Dp) {
+fun SongCoverArt(artworkUrl: String?, songTitle: String, modifier: Modifier, corner: Dp = 14.dp) {
+    val urls = remember(artworkUrl) {
+        listOfNotNull(artworkUrl?.let(Station::upgradeLogoUrl))
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+    }
+    ResilientArtwork(
+        urls = urls,
+        name = songTitle,
+        modifier = modifier,
+        corner = corner,
+        preferFullBleed = true,
+    )
+}
+
+@Composable
+private fun ResilientArtwork(
+    urls: List<String>,
+    name: String,
+    modifier: Modifier,
+    corner: Dp,
+    preferFullBleed: Boolean,
+) {
     var attempt by remember(urls) { mutableIntStateOf(0) }
     var showLogo by remember(urls) { mutableStateOf(false) }
+    var isFullBleed by remember(urls) { mutableStateOf(preferFullBleed) }
     val currentUrl = urls.getOrNull(attempt)
     val label = remember(name) { Monogram.label(name) }
     val (cStart, cEnd) = remember(name) { Monogram.gradient(name) }
     val context = LocalContext.current
     val density = LocalDensity.current
+    val shape = RoundedCornerShape(corner)
+    val logoAlpha by animateFloatAsState(
+        targetValue = if (showLogo) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "art_alpha",
+    )
 
     BoxWithConstraints(
         modifier
-            .clip(RoundedCornerShape(corner))
+            .clip(shape)
             .background(
-                if (showLogo) Brush.linearGradient(listOf(Color.White, Color(0xFFF8FAFC)))
-                else Brush.linearGradient(listOf(Color(cStart), Color(cEnd)))
+                when {
+                    showLogo && isFullBleed -> Brush.linearGradient(listOf(Color(cStart), Color(cEnd)))
+                    showLogo -> Brush.linearGradient(listOf(Color.White, Color(0xFFF3F6FB)))
+                    else -> Brush.linearGradient(listOf(Color(cStart), Color(cEnd)))
+                }
+            )
+            .border(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (showLogo) 0.28f else 0.16f),
+                shape = shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
         if (!showLogo) {
-            // Subtle ambient highlights so fallback art looks crisp and intentional
+            // Subtle ambient highlights so fallback art looks crisp and editorial
             Box(
                 Modifier
-                    .size(maxWidth * 0.65f)
+                    .size(maxWidth * 0.72f)
                     .align(Alignment.TopEnd)
-                    .offset(x = maxWidth * 0.22f, y = -maxHeight * 0.22f)
+                    .offset(x = maxWidth * 0.20f, y = -maxHeight * 0.20f)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(Color.White.copy(alpha = 0.14f))
             )
             Box(
                 Modifier
-                    .size(maxWidth * 0.55f)
+                    .size(maxWidth * 0.58f)
                     .align(Alignment.BottomStart)
-                    .offset(x = -maxWidth * 0.2f, y = maxHeight * 0.22f)
+                    .offset(x = -maxWidth * 0.18f, y = maxHeight * 0.20f)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.18f))
+                    .background(Color.Black.copy(alpha = 0.20f))
             )
             Text(
                 text = label,
@@ -153,7 +205,7 @@ private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifie
             )
         }
         if (currentUrl != null) {
-            val targetPx = with(density) { maxWidth.roundToPx() }.coerceIn(192, 512)
+            val targetPx = with(density) { maxWidth.roundToPx() }.coerceIn(192, 600)
             val request = remember(context, currentUrl, targetPx) {
                 ImageRequest.Builder(context)
                     .data(currentUrl)
@@ -163,18 +215,27 @@ private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifie
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                contentScale = ContentScale.Fit,
+                contentScale = if (isFullBleed) ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(maxWidth * 0.06f)
-                    .alpha(if (showLogo) 1f else 0f),
+                    .padding(if (isFullBleed) 0.dp else maxWidth * 0.065f)
+                    .alpha(logoAlpha),
                 onState = { state ->
                     when (state) {
                         is AsyncImagePainter.State.Success -> {
-                            val okSize = state.painter.intrinsicSize.let {
-                                it.isUnspecified || (it.width >= MIN_UI_LOGO_PX && it.height >= MIN_UI_LOGO_PX)
+                            val intrinsic = state.painter.intrinsicSize
+                            val okSize = intrinsic.let {
+                                it.isUnspecified ||
+                                    (it.width >= MIN_UI_LOGO_PX && it.height >= MIN_UI_LOGO_PX) ||
+                                    (minOf(it.width, it.height) >= 96f && maxOf(it.width, it.height) >= 160f)
                             }
                             if (okSize) {
+                                val urlPath = currentUrl.substringBefore('?').lowercase()
+                                val isOpaqueRaster = urlPath.endsWith(".jpg") || urlPath.endsWith(".jpeg") || urlPath.endsWith(".webp")
+                                val nearSquare = !intrinsic.isUnspecified &&
+                                    intrinsic.width > 0f && intrinsic.height > 0f &&
+                                    (maxOf(intrinsic.width, intrinsic.height) / minOf(intrinsic.width, intrinsic.height)) <= 1.08f
+                                isFullBleed = preferFullBleed || (isOpaqueRaster && nearSquare)
                                 showLogo = true
                             } else {
                                 showLogo = false
@@ -238,17 +299,19 @@ fun AnimatedEqualizerBars(
 }
 
 @Composable
-fun QualityPill(text: String, modifier: Modifier = Modifier) {
+fun QualityPill(text: String, modifier: Modifier = Modifier, highlightHd: Boolean = false) {
     if (text.isBlank()) return
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (highlightHd) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (highlightHd) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         )
@@ -270,8 +333,8 @@ fun StationRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        shape = RoundedCornerShape(22.dp),
+        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
         else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (isCurrent) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
@@ -279,7 +342,7 @@ fun StationRow(
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StationArt(station, Modifier.size(56.dp), corner = 14.dp)
+            StationArt(station, Modifier.size(56.dp), corner = 15.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isCurrent && isPlaying) {
@@ -291,18 +354,25 @@ fun StationRow(
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val meta = remember(station.country, station.primaryGenreTag) {
+                        listOf(station.country, station.primaryGenreTag).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
                     Text(
-                        text = "${station.flag} ${station.subtitle}",
+                        text = "${station.flag} ${meta.ifBlank { station.subtitle }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (station.qualityBadge.isNotBlank()) {
+                        QualityPill(station.qualityBadge, highlightHd = station.isHdQuality)
+                    }
                 }
             }
             IconButton(
@@ -430,6 +500,7 @@ fun SongHistorySheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -439,7 +510,7 @@ fun SongHistorySheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .height(480.dp)
+                .height(500.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -471,15 +542,34 @@ fun SongHistorySheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    items(history, key = { it.id }) { entry ->
+                    items(history, key = { it.id }, contentType = { "song_history_row" }) { entry ->
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
+                            Row(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (entry.artworkUrl.isNotBlank()) {
+                                    SongCoverArt(entry.artworkUrl, entry.songTitle, Modifier.size(54.dp), corner = 14.dp)
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(54.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.MusicNote,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                     Text(
                                         entry.songTitle,
                                         style = MaterialTheme.typography.titleSmall,
@@ -487,35 +577,52 @@ fun SongHistorySheet(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                                Text(
-                                    entry.stationName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 26.dp, top = 2.dp),
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 26.dp)) {
-                                    Surface(
-                                        onClick = { onOpenSpotify(entry.songTitle) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                    ) {
-                                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("Spotify", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    val timeStr = formatRelativeTime(entry.timestampMs, lang)
+                                    val sub = listOf(entry.stationName, timeStr).filter { it.isNotBlank() }.joinToString(" · ")
+                                    Text(
+                                        sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            onClick = { onOpenSpotify(entry.songTitle) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("Spotify", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            }
                                         }
-                                    }
-                                    Surface(
-                                        onClick = { onOpenYouTubeMusic(entry.songTitle) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                    ) {
-                                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("YouTube Music", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                        Surface(
+                                            onClick = { onOpenYouTubeMusic(entry.songTitle) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text("YT Music", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, "🎵 ${entry.songTitle} (${entry.stationName} · Onda)")
+                                                }
+                                                runCatching { context.startActivity(Intent.createChooser(share, null)) }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        ) {
+                                            Box(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.Share, contentDescription = L(lang, "Compartilhar", "Share"), modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
                                         }
                                     }
                                 }

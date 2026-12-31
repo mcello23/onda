@@ -131,6 +131,23 @@ class StationTest {
         )
         val dashItem = dashStation.toMediaItem(Library.EXPLORE, StreamQuality.HIGH, onWifi = true)
         assertEquals(MimeTypes.APPLICATION_MPD, dashItem.localConfiguration?.mimeType)
+
+        assertEquals(
+            "https://cdn-profiles.tunein.com/s310300/images/logog.jpg?t=1",
+            Station.upgradeLogoUrl("https://cdn-profiles.tunein.com/s310300/images/logoq.jpg?t=1"),
+        )
+        assertEquals(
+            "https://cdn-radiotime-logos.tunein.com/s29699g.png",
+            Station.upgradeLogoUrl("https://cdn-radiotime-logos.tunein.com/s29699q.png"),
+        )
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/a/b/cover.jpg/600x600bb.jpg",
+            Station.upgradeLogoUrl("https://is1-ssl.mzstatic.com/image/thumb/Music/v4/a/b/cover.jpg/100x100bb.jpg"),
+        )
+        assertEquals(
+            "https://www.google.com/s2/favicons?domain=onda.fm&sz=256",
+            Station.upgradeLogoUrl("https://www.google.com/s2/favicons?domain=onda.fm&sz=64"),
+        )
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.github.mcello23.onda.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,7 @@ enum class EqPreset(val gainsMb: List<Int>) {
 @Serializable
 enum class AppLanguage { PT, EN }
 
+@Immutable
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

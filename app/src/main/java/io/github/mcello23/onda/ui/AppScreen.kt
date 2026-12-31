@@ -1,5 +1,6 @@
 package io.github.mcello23.onda.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,11 +18,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.Explore
@@ -48,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.mcello23.onda.BuildConfig
 import io.github.mcello23.onda.data.AppLanguage
+import io.github.mcello23.onda.data.Library
 import io.github.mcello23.onda.data.UpdateState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -114,8 +119,10 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var showAddCustom by rememberSaveable { mutableStateOf(false) }
 
-    val favoriteIds = favorites.map { it.uuid }.toSet()
-    val continuePodcasts = savedEpisodes.filter { (it.positionMs > 2_000L && !it.completed) || it.isDownloaded }
+    val favoriteIds = remember(favorites) { favorites.map { it.uuid }.toSet() }
+    val continuePodcasts = remember(savedEpisodes) {
+        savedEpisodes.filter { (it.positionMs > 2_000L && !it.completed) || it.isDownloaded }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -148,6 +155,9 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                         lang = lang,
                         onOpen = { showPlayer = true },
                         onToggle = vm::togglePlayback,
+                        onSkipNext = {
+                            if (now.isPodcast) vm.forward30() else vm.skipNext()
+                        },
                     )
                 }
                 NavigationBar {
@@ -196,10 +206,14 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                         worldRockStations = worldRockStations,
                         songHistory = songHistory,
                         now = now,
+                        sleepTimer = sleepTimer,
                         favoriteIds = favoriteIds,
                         onSelectCountry = vm::setHomeCountry,
                         onOpenCountryPicker = { showCountryPicker = true },
                         onPlayStation = vm::play,
+                        onPlayRandomCountry = {
+                            vm.playRandomFrom(homeStations, Library.regionCategory(homeCountry))
+                        },
                         onPlayPodcast = vm::playPodcast,
                         onToggleFavorite = vm::toggleFavorite,
                         onToggleFavoritesCollapsed = {
@@ -215,6 +229,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                             tab = 2
                         },
                         onOpenHistory = { showHistory = true },
+                        onOpenSleepTimer = { showSleepTimer = true },
                         onOpenAddCustom = { showAddCustom = true },
                     )
                     1 -> FavoritesTab(
@@ -242,6 +257,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                         onSelectGenre = vm::selectGenre,
                         onRetry = vm::retryExplore,
                         onPlay = vm::play,
+                        onPlayRandom = vm::playRandomFrom,
                         onFavorite = vm::toggleFavorite,
                     )
                     3 -> PodcastsTab(
@@ -311,6 +327,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                 onNext = vm::skipNext,
                 onRewind15 = vm::rewind15,
                 onForward30 = vm::forward30,
+                onReconnectLive = vm::reconnectLive,
                 onSeekTo = vm::seekTo,
                 onCycleSpeed = {
                     val idx = speedSteps.indexOfFirst { kotlin.math.abs(it - settings.podcastSpeed) < 0.05f }
@@ -384,6 +401,7 @@ private fun FloatingMiniPlayer(
     lang: AppLanguage,
     onOpen: () -> Unit,
     onToggle: () -> Unit,
+    onSkipNext: () -> Unit,
 ) {
     val station = now.station
     val ep = now.podcastEpisode
@@ -391,7 +409,7 @@ private fun FloatingMiniPlayer(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
-        shadowElevation = 4.dp,
+        shadowElevation = 5.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -411,6 +429,17 @@ private fun FloatingMiniPlayer(
             ) {
                 if (now.isPodcast && ep != null) {
                     PodcastArt(ep.podcastArtwork, ep.podcastTitle, Modifier.size(46.dp), corner = 14.dp)
+                } else if (station != null && !now.songArtworkUrl.isNullOrBlank()) {
+                    Box(Modifier.size(46.dp)) {
+                        SongCoverArt(now.songArtworkUrl, now.songTitle ?: station.displayName, Modifier.fillMaxSize(), corner = 14.dp)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer),
+                            modifier = Modifier.align(Alignment.BottomEnd).size(19.dp),
+                        ) {
+                            StationArt(station, Modifier.fillMaxSize(), corner = 5.dp)
+                        }
+                    }
                 } else if (station != null) {
                     StationArt(station, Modifier.size(46.dp), corner = 14.dp)
                 }
@@ -439,6 +468,20 @@ private fun FloatingMiniPlayer(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                if (now.isPodcast || now.hasNext) {
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            if (now.isPodcast) Icons.Default.Forward30 else Icons.Default.SkipNext,
+                            contentDescription = if (now.isPodcast) "+30s" else L(lang, "Próxima rádio", "Next station"),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
                 Surface(
                     onClick = onToggle,
