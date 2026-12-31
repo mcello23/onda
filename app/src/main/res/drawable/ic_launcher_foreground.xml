@@ -6,54 +6,76 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Scaled slightly inside the 66dp adaptive safe zone so nothing clips on any launcher mask -->
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.88"
-        android:scaleY="0.88">
+    <!--
+      Material 3 Adaptive Icon Foreground (108dp canvas, 72dp visible mask [18..90], 66dp safe zone [21..87]).
+      Centered at (54, 54) with R=20.5dp ring (~45.7dp outer diameter = 63.5% of visible mask),
+      matching standard Android app icon optical sizing across Circle, Squircle, and Rounded Square masks.
+    -->
 
-        <!-- Upper O arc -->
-        <path
-            android:pathData="M31,44 A24,24 0 1,1 77,44"
-            android:strokeAlpha="0.95"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeWidth="6.5" />
+    <!-- Subtle elevation shadow -->
+    <path
+        android:pathData="M35.90,45.48 A20.5,20.5 0 0,1 67.72,39.87"
+        android:strokeAlpha="0.22"
+        android:strokeColor="#FF021322"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.7" />
+    <path
+        android:pathData="M72.10,64.72 A20.5,20.5 0 0,1 35.90,64.72"
+        android:strokeAlpha="0.18"
+        android:strokeColor="#FF021322"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.7" />
+    <path
+        android:pathData="M32.5,55.1 C37.5,55.1 40.5,46.1 46.2,46.1 C51.8,46.1 56.2,64.1 61.8,64.1 C67.5,64.1 70.5,55.1 75.5,55.1"
+        android:strokeAlpha="0.24"
+        android:strokeColor="#FF021322"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.1" />
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#FF021322"
+        android:pathData="M69.46,47.99 a3.8,3.8 0 1,1 7.6,0 a3.8,3.8 0 1,1 -7.6,0 Z" />
 
-        <!-- Lower softer O arc -->
-        <path
-            android:pathData="M77,64 A24,24 0 1,1 31,64"
-            android:strokeAlpha="0.45"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeWidth="6.5" />
+    <!-- Upper O arc (true circular arc centered at 54,54) -->
+    <path
+        android:pathData="M35.90,44.38 A20.5,20.5 0 0,1 67.72,38.77"
+        android:strokeAlpha="0.97"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.7" />
 
-        <!-- Continuous flowing radio / ocean wave -->
-        <path
-            android:pathData="M23,54 C31,54 34,38 43,38 C52,38 56,70 65,70 C74,70 77,54 85,54"
-            android:strokeLineCap="round"
-            android:strokeWidth="7.2">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:endX="85"
-                    android:endY="54"
-                    android:startX="23"
-                    android:startY="54"
-                    android:type="linear">
-                    <item
-                        android:color="#FFE0F2FE"
-                        android:offset="0.0" />
-                    <item
-                        android:color="#FFFFFFFF"
-                        android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
+    <!-- Lower softer O arc (true circular arc centered at 54,54) -->
+    <path
+        android:pathData="M72.10,63.62 A20.5,20.5 0 0,1 35.90,63.62"
+        android:strokeAlpha="0.62"
+        android:strokeColor="#FFBAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.7" />
 
-        <!-- Coral Live Pulse Dot -->
-        <path
-            android:fillColor="#FFFF7A59"
-            android:pathData="M71.5,31 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0 Z" />
-    </group>
+    <!-- Continuous flowing radio / ocean wave -->
+    <path
+        android:pathData="M32.5,54 C37.5,54 40.5,45 46.2,45 C51.8,45 56.2,63 61.8,63 C67.5,63 70.5,54 75.5,54"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.1">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="75.5"
+                android:endY="54"
+                android:startX="32.5"
+                android:startY="54"
+                android:type="linear">
+                <item
+                    android:color="#FFE0F2FE"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Coral Live Pulse Dot -->
+    <path
+        android:fillColor="#FFFF7A59"
+        android:pathData="M69.46,46.99 a3.8,3.8 0 1,1 7.6,0 a3.8,3.8 0 1,1 -7.6,0 Z" />
 </vector>

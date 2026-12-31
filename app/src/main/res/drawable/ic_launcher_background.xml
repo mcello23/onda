@@ -9,27 +9,39 @@
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="108"
-                android:endY="108"
-                android:startX="0"
-                android:startY="0"
+                android:endX="90"
+                android:endY="90"
+                android:startX="18"
+                android:startY="18"
                 android:type="linear">
                 <item
-                    android:color="#FF05233B"
+                    android:color="#FF062843"
                     android:offset="0.0" />
                 <item
-                    android:color="#FF0A6699"
-                    android:offset="0.55" />
+                    android:color="#FF0B6194"
+                    android:offset="0.52" />
                 <item
-                    android:color="#FF14B8A6"
+                    android:color="#FF12A89D"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Subtle top-right oceanic light bloom -->
-    <path
-        android:fillAlpha="0.16"
-        android:fillColor="#FF38BDF8"
-        android:pathData="M50,22 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0 Z" />
+    <!-- Soft top-right oceanic light bloom -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="74"
+                android:centerY="28"
+                android:gradientRadius="46"
+                android:type="radial">
+                <item
+                    android:color="#4238BDF8"
+                    android:offset="0.0" />
+                <item
+                    android:color="#0038BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

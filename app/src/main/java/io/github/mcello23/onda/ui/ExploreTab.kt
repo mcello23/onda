@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +85,11 @@ fun ExploreTab(
     onFavorite: (Station) -> Unit,
 ) {
     val focus = LocalFocusManager.current
+    val listState = rememberLazyListState()
+    val browseModeKey = "${query.isNotBlank()}_${selectedGenreId.orEmpty()}"
+    LaunchedEffect(browseModeKey) {
+        listState.scrollToItem(0)
+    }
     var hdOnly by rememberSaveable { mutableStateOf(false) }
     val hdStations = remember(results) {
         (results as? Results.Loaded)?.stations?.filter { it.isHdQuality }.orEmpty()
@@ -188,6 +195,7 @@ fun ExploreTab(
 
         // Main Scrollable Content
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
         ) {
@@ -282,7 +290,7 @@ fun ExploreTab(
                             }
                         }
                     } else {
-                        item(key = "explore_results_header", contentType = "results_header") {
+                        item(key = "explore_results_header_$browseModeKey", contentType = "results_header") {
                             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
                                 Text(
                                     results.header,
