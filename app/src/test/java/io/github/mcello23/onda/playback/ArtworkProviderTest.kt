@@ -64,4 +64,29 @@ class ArtworkProviderTest {
         assertFalse(ArtworkProvider.isSafePublicUrl(URL("http://127.0.0.1/test.png")))
         assertFalse(ArtworkProvider.isSafePublicUrl(URL("file:///etc/hosts")))
     }
+
+    @Test
+    fun tinyFaviconsAreRejectedWhileHdAndWordmarkLogosAreAccepted() {
+        // Blurry tiny website favicons and thin header strips must fall back to crisp vector monograms
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(16, 16))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(32, 32))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(48, 48))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(64, 64))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(96, 96))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(120, 120))
+        assertFalse(ArtworkProvider.isAcceptableLogoSize(400, 40))
+
+        // Crisp square touch icons, HD artwork, and clean wordmark logos are accepted
+        assertTrue(ArtworkProvider.isAcceptableLogoSize(180, 180))
+        assertTrue(ArtworkProvider.isAcceptableLogoSize(512, 512))
+        assertTrue(ArtworkProvider.isAcceptableLogoSize(600, 600))
+        assertTrue(ArtworkProvider.isAcceptableLogoSize(400, 120))
+    }
+
+    @Test
+    fun sampleSizeDownsamplesOversizedAndWideBannerImages() {
+        assertTrue(ArtworkProvider.computeSampleSize(4000, 400, maxDim = 768) >= 4)
+        assertTrue(ArtworkProvider.computeSampleSize(3000, 3000, maxDim = 768) >= 2)
+        assertTrue(ArtworkProvider.computeSampleSize(600, 600, maxDim = 768) == 1)
+    }
 }

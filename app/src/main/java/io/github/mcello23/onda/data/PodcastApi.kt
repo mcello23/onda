@@ -83,15 +83,47 @@ object PodcastApi {
 
     suspend fun fetchEpisodes(show: PodcastShow, limit: Int = 40): List<PodcastEpisode> = withContext(Dispatchers.IO) {
         if (show.feedUrl.isBlank()) return@withContext emptyList()
-        val xml = fetchText(show.feedUrl)
-        parseRss(show, xml, limit)
+        streamRss(show, limit)
     }
 
     internal fun parseRss(show: PodcastShow, xml: String, limit: Int): List<PodcastEpisode> {
-        val episodes = mutableListOf<PodcastEpisode>()
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(xml.reader())
+        return parseRss(show, parser, limit)
+    }
+
+    private fun streamRss(show: PodcastShow, limit: Int): List<PodcastEpisode> {
+        var url = URL(show.feedUrl)
+        repeat(5) {
+            val conn = url.openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("User-Agent", RadioBrowserApi.USER_AGENT)
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: throw IOException("Redirect without location")
+                    url = URL(url, loc)
+                    return@repeat
+                }
+                if (code !in 200..299) throw IOException("HTTP $code for $url")
+                return conn.inputStream.buffered(16 * 1024).use { input ->
+                    val parser = Xml.newPullParser()
+                    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+                    parser.setInput(input, null)
+                    parseRss(show, parser, limit)
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IOException("Too many redirects for ${show.feedUrl}")
+    }
+
+    private fun parseRss(show: PodcastShow, parser: XmlPullParser, limit: Int): List<PodcastEpisode> {
+        val episodes = mutableListOf<PodcastEpisode>()
 
         var inItem = false
         var title = ""

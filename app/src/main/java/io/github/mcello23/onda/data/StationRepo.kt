@@ -9,8 +9,11 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,10 +39,14 @@ data class OndaBackup(
 object StationRepo {
     private const val MAX_RECENT = 20
     private const val MAX_SONG_HISTORY = 60
-    private const val POPULAR_WAIT_MS = 7_000L
+    private const val POPULAR_WAIT_MS = 6_000L
+    private const val MAX_STATION_CACHE = 450
+    private const val MAX_COUNTRY_CACHE = 6
+    private const val MAX_GENRE_CACHE = 6
 
     private lateinit var prefs: SharedPreferences
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
+    private val storageJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val exportJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
     private val cache = ConcurrentHashMap<String, Station>()
     private val popularByCountry = ConcurrentHashMap<String, List<Station>>()
     private val byGenreCache = ConcurrentHashMap<String, List<Station>>()
@@ -58,6 +65,9 @@ object StationRepo {
 
     private val _songHistory = MutableStateFlow<List<SongHistoryEntry>>(emptyList())
     val songHistory: StateFlow<List<SongHistoryEntry>> = _songHistory.asStateFlow()
+
+    private val _catalogUpdates = MutableSharedFlow<Pair<String, Int>>(extraBufferCapacity = 16)
+    val catalogUpdates: SharedFlow<Pair<String, Int>> = _catalogUpdates.asSharedFlow()
 
     var curated: List<Station> = emptyList()
         private set
@@ -81,15 +91,33 @@ object StationRepo {
         AppSettingsStore.init(context)
         prefs = context.applicationContext.getSharedPreferences("onda", Context.MODE_PRIVATE)
         curated = runCatching {
-            context.assets.open("stations.json").bufferedReader().use { json.decodeFromString<List<Station>>(it.readText()) }
+            context.assets.open("stations.json").bufferedReader().use { storageJson.decodeFromString<List<Station>>(it.readText()) }
         }.getOrDefault(emptyList())
         val byId = curated.associateBy { it.uuid }
         _favorites.value = loadStations("favorites").map { byId[it.uuid] ?: it }
         _recent.value = loadStations("recent").map { byId[it.uuid] ?: it }
         _songHistory.value = prefs.getString("songHistory", null)?.let {
-            runCatching { json.decodeFromString<List<SongHistoryEntry>>(it) }.getOrNull()
+            runCatching { storageJson.decodeFromString<List<SongHistoryEntry>>(it) }.getOrNull()
         } ?: emptyList()
         remember(curated + _favorites.value + _recent.value)
+    }
+
+    fun trimMemory() {
+        popularByCountry.clear()
+        byGenreCache.clear()
+        countriesCache = null
+        pruneStationCache()
+    }
+
+    private fun pruneStationCache() {
+        val keep = buildList {
+            addAll(curated)
+            addAll(_favorites.value)
+            addAll(_recent.value)
+            addAll(searchResults.take(40))
+        }
+        cache.clear()
+        keep.forEach { cache[it.uuid] = it }
     }
 
     fun cached(uuid: String): Station? = cache[uuid]
@@ -163,7 +191,7 @@ object StationRepo {
             it.songTitle.equals(clean, ignoreCase = true) && it.stationUuid == station.uuid
         }).take(MAX_SONG_HISTORY)
         _songHistory.value = updated
-        prefs.edit().putString("songHistory", json.encodeToString(updated)).apply()
+        prefs.edit().putString("songHistory", storageJson.encodeToString(updated)).apply()
     }
 
     fun clearSongHistory() {
@@ -191,9 +219,14 @@ object StationRepo {
         return RadioBrowserApi.countries().also { countriesCache = it }
     }
 
+    fun curatedForRegions(codes: List<String>): List<Station> {
+        val normalized = codes.map { it.uppercase(Locale.ROOT) }.toSet()
+        return curated.filter { it.countrycode.uppercase(Locale.ROOT) in normalized }
+    }
+
     suspend fun regionStations(codes: List<String>): List<Station> {
         val normalized = codes.map { it.uppercase(Locale.ROOT) }
-        val picks = curated.filter { it.countrycode.uppercase(Locale.ROOT) in normalized }
+        val picks = curatedForRegions(normalized)
         val jobs = normalized.map(::popularAsync)
         val fetched = withTimeoutOrNull(POPULAR_WAIT_MS) {
             jobs.map { job ->
@@ -206,10 +239,9 @@ object StationRepo {
                 }
             }
         }.orEmpty().flatten()
-        val taken = picks.map(::dedupeKey).toHashSet()
-        val popular = fetched.filter { taken.add(dedupeKey(it)) }
-        if (picks.isEmpty() && popular.isEmpty()) throw IOException("No stations available")
-        return picks + popular
+        val combined = mergeCuratedAndOnline(picks, fetched)
+        if (combined.isEmpty()) throw IOException("No stations available")
+        return combined
     }
 
     fun curatedForGenre(genreId: String): List<Station> {
@@ -232,10 +264,27 @@ object StationRepo {
                 emptyList()
             }
         }.orEmpty()
-        val taken = picks.map(::dedupeKey).toHashSet()
-        val extras = fetched.filter { taken.add(dedupeKey(it)) }
-        if (picks.isEmpty() && extras.isEmpty()) throw IOException("No stations available")
-        return picks + extras
+        val combined = mergeCuratedAndOnline(picks, fetched)
+        if (combined.isEmpty()) throw IOException("No stations available")
+        return combined
+    }
+
+    private fun mergeCuratedAndOnline(picks: List<Station>, online: List<Station>): List<Station> {
+        if (picks.isEmpty()) return online.distinctBy { it.uuid }
+        val onlineByKey = online.groupBy(::dedupeKey)
+        val enrichedPicks = picks.map { pick ->
+            val matches = onlineByKey[dedupeKey(pick)].orEmpty()
+            if (matches.isEmpty()) {
+                pick
+            } else {
+                val extraVariants = matches.flatMap { it.allStreamVariants() }
+                val mergedVariants = (pick.allStreamVariants() + extraVariants).distinctBy { it.url }
+                pick.copy(variants = mergedVariants).also { cache[it.uuid] = it }
+            }
+        }
+        val taken = enrichedPicks.map(::dedupeKey).toHashSet()
+        val extras = online.filter { taken.add(dedupeKey(it)) }
+        return (enrichedPicks + extras).distinctBy { it.uuid }
     }
 
     private fun popularAsync(code: String): Deferred<List<Station>> {
@@ -244,8 +293,11 @@ object StationRepo {
             io.async(start = CoroutineStart.LAZY) {
                 try {
                     RadioBrowserApi.popular(code).let(::bestVariants).also {
+                        if (popularByCountry.size >= MAX_COUNTRY_CACHE) popularByCountry.clear()
                         remember(it)
                         popularByCountry[code] = it
+                        val total = curatedForRegions(listOf(code)).size + it.size
+                        _catalogUpdates.tryEmit(Library.regionCategory(code) to total)
                     }
                 } finally {
                     inflightCountry.remove(code)
@@ -260,8 +312,11 @@ object StationRepo {
             io.async(start = CoroutineStart.LAZY) {
                 try {
                     RadioBrowserApi.byTag(genre.tag).let(::bestVariants).also {
+                        if (byGenreCache.size >= MAX_GENRE_CACHE) byGenreCache.clear()
                         remember(it)
                         byGenreCache[genre.id] = it
+                        val total = curatedForGenre(genre.id).size + it.size
+                        _catalogUpdates.tryEmit(Library.genreCategory(genre.id) to total)
                     }
                 } finally {
                     inflightGenre.remove(genre.id)
@@ -274,7 +329,6 @@ object StationRepo {
         val q = query.trim()
         if (q == lastQuery) return searchResults
         val picks = matchCurated(q)
-        val pickKeys = picks.map(::dedupeKey).toSet()
         val api = try {
             bestVariants(RadioBrowserApi.search(q))
         } catch (e: CancellationException) {
@@ -283,7 +337,7 @@ object StationRepo {
             if (picks.isEmpty()) throw e
             null
         }
-        val results = picks + api.orEmpty().filter { dedupeKey(it) !in pickKeys }
+        val results = mergeCuratedAndOnline(picks, api.orEmpty())
         remember(results)
         searchResults = results
         lastQuery = if (api != null) q else null
@@ -315,11 +369,11 @@ object StationRepo {
             podcasts = PodcastRepo.subscriptions.value,
             settings = AppSettingsStore.current,
         )
-        return json.encodeToString(backup)
+        return exportJson.encodeToString(backup)
     }
 
     fun importBackupJson(raw: String): Result<OndaBackup> = runCatching {
-        val parsed = json.decodeFromString<OndaBackup>(raw)
+        val parsed = storageJson.decodeFromString<OndaBackup>(raw)
         if (parsed.favorites.isNotEmpty()) {
             val merged = (parsed.favorites + _favorites.value).distinctBy { it.uuid }
             remember(merged)
@@ -331,7 +385,7 @@ object StationRepo {
                 .distinctBy { "${it.stationUuid}|${it.songTitle.lowercase(Locale.ROOT)}" }
                 .take(MAX_SONG_HISTORY)
             _songHistory.value = mergedHistory
-            prefs.edit().putString("songHistory", json.encodeToString(mergedHistory)).apply()
+            prefs.edit().putString("songHistory", storageJson.encodeToString(mergedHistory)).apply()
         }
         if (parsed.podcasts.isNotEmpty()) {
             PodcastRepo.importSubscriptions(parsed.podcasts)
@@ -346,47 +400,79 @@ object StationRepo {
         return stations.filter { compact(it.displayName + " " + it.tags + " " + it.country).contains(q) }
     }
 
-    private fun bestVariants(stations: List<Station>): List<Station> {
+    internal fun bestVariants(stations: List<Station>): List<Station> {
         val groups = LinkedHashMap<String, MutableList<Station>>()
-        stations.forEach { groups.getOrPut(dedupeKey(it)) { mutableListOf() } += it }
-        return groups.values.map { variants ->
-            val best = variants.maxBy {
-                (if (it.favicon.isNotBlank()) 1000 else 0) +
-                    (if (it.homepage.isNotBlank()) 200 else 0) +
-                    it.bitrate.coerceAtMost(320)
+        stations.forEach { st ->
+            if (st.uuid.isNotBlank() && st.streamUrl.isNotBlank()) {
+                groups.getOrPut(dedupeKey(st)) { mutableListOf() } += st
             }
-            val bestFavicon = best.favicon.ifBlank { variants.firstOrNull { it.favicon.isNotBlank() }?.favicon.orEmpty() }
-            val bestHomepage = best.homepage.ifBlank { variants.firstOrNull { it.homepage.isNotBlank() }?.homepage.orEmpty() }
+        }
+        val merged = groups.values.map { variants ->
+            // Promote the highest-quality HD stream variant as the primary stream while preserving
+            // the sharpest logo and homepage across all entries in the group.
+            val bestStream = variants.maxBy { v ->
+                Station.hdScore(StreamVariant(v.streamUrl, v.codec, v.bitrate, v.hls), onWifi = true)
+            }
+            val bestFavicon = variants
+                .map { it.favicon.trim() }
+                .filter { it.startsWith("http://") || it.startsWith("https://") }
+                .maxByOrNull(::faviconQualityScore)
+                .orEmpty()
+            val bestHomepage = bestStream.homepage.ifBlank {
+                variants.firstOrNull { it.homepage.isNotBlank() }?.homepage.orEmpty()
+            }
             val allStreams = variants
                 .map { StreamVariant(it.streamUrl, it.codec, it.bitrate, it.hls) }
                 .distinctBy { it.url }
-                .sortedByDescending { it.bitrate }
-            best.copy(
+                .sortedByDescending { Station.hdScore(it, onWifi = true) }
+            bestStream.copy(
                 favicon = bestFavicon,
                 homepage = bestHomepage,
                 variants = allStreams,
             )
         }
+        // Keep popular HD/standard stations in popularity order at the top while pushing muffled <=64k-only streams lower
+        return merged.sortedBy { st -> if (st.bitrate in 1..64 && !st.urlResolved.contains(".m3u8", true) && st.hls == 0) 1 else 0 }
     }
 
-    private fun dedupeKey(station: Station) = station.countrycode.uppercase(Locale.ROOT) + "|" + compact(
-        station.displayName.lowercase(Locale.ROOT)
+    private fun faviconQualityScore(url: String): Int {
+        val lower = url.lowercase(Locale.ROOT)
+        if (lower.contains("logo.clearbit.com") || lower.contains("gstatic.com/faviconv2")) return -500
+        var score = 100
+        if (lower.startsWith("https://")) score += 25
+        if (lower.endsWith(".svg")) score += 140
+        if (lower.contains("512") || lower.contains("600") || lower.contains("400") || lower.contains("logog")) score += 120
+        if (lower.endsWith(".ico") || lower.contains("favicon.ico")) score -= 120
+        if (Regex("(?<!\\d)(16|32|48|57|60|64|72|76|96)x\\1").containsMatchIn(lower)) score -= 110
+        if (lower.contains("favicon.png") || lower.contains("favicon.jpg")) score -= 60
+        return score
+    }
+
+    internal fun dedupeKey(station: Station): String {
+        val cleanedName = station.displayName.lowercase(Locale.ROOT)
+            .replace(Regex("\\([^)]*(kbps|kb/s|\\d{2,3}\\s*k|aac|mp3|hls|low|high|hq|lq)[^)]*\\)"), " ")
+            .replace(Regex("\\[[^\\]]*(kbps|kb/s|\\d{2,3}\\s*k|aac|mp3|hls|low|high|hq|lq)[^\\]]*\\]"), " ")
             .replace(Regex("\\b\\d{2,3}[.,]\\d{1,2}\\b"), " ")
-            .replace(Regex("\\b(fm|am|hd)\\b"), " ")
-    )
+            .replace(Regex("\\b\\d{2,3}\\s*(kbps|kb|k)\\b"), " ")
+            .replace(Regex("\\b(fm|am|hd|hq|lq|aac\\+?|mp3|hls)\\b"), " ")
+        return station.countrycode.uppercase(Locale.ROOT) + "|" + compact(cleanedName).ifBlank { compact(station.displayName) }
+    }
 
     private fun compact(s: String) =
         Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
 
     private fun remember(stations: List<Station>) {
+        if (cache.size + stations.size > MAX_STATION_CACHE) {
+            pruneStationCache()
+        }
         stations.forEach { cache[it.uuid] = it }
     }
 
     private fun loadStations(key: String): List<Station> =
-        prefs.getString(key, null)?.let { runCatching { json.decodeFromString<List<Station>>(it) }.getOrNull() } ?: emptyList()
+        prefs.getString(key, null)?.let { runCatching { storageJson.decodeFromString<List<Station>>(it) }.getOrNull() } ?: emptyList()
 
     private fun saveStations(key: String, stations: List<Station>) {
-        prefs.edit().putString(key, json.encodeToString(stations)).apply()
+        prefs.edit().putString(key, storageJson.encodeToString(stations)).apply()
     }
 
     internal fun resetForTest(context: Context) {
@@ -400,7 +486,7 @@ object StationRepo {
         searchResults = emptyList()
         lastQuery = null
         curated = runCatching {
-            context.assets.open("stations.json").bufferedReader().use { json.decodeFromString<List<Station>>(it.readText()) }
+            context.assets.open("stations.json").bufferedReader().use { storageJson.decodeFromString<List<Station>>(it.readText()) }
         }.getOrDefault(emptyList())
         _favorites.value = emptyList()
         _recent.value = emptyList()

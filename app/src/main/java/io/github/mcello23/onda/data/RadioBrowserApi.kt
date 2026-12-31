@@ -22,13 +22,13 @@ object RadioBrowserApi {
     private data class Server(val name: String)
 
     suspend fun search(name: String): List<Station> =
-        stations("/json/stations/search?name=${enc(name)}&limit=70&hidebroken=true&order=clickcount&reverse=true")
+        stations("/json/stations/search?name=${enc(name)}&limit=110&hidebroken=true&order=clickcount&reverse=true")
 
     suspend fun popular(countryCode: String): List<Station> =
-        if (countryCode.isBlank()) stations("/json/stations/topclick/70?hidebroken=true")
-        else stations("/json/stations/search?countrycode=${enc(countryCode)}&limit=80&hidebroken=true&order=clickcount&reverse=true")
+        if (countryCode.isBlank()) stations("/json/stations/topclick/100?hidebroken=true")
+        else stations("/json/stations/search?countrycode=${enc(countryCode)}&limit=120&hidebroken=true&order=clickcount&reverse=true")
 
-    suspend fun byTag(tag: String, limit: Int = 80): List<Station> =
+    suspend fun byTag(tag: String, limit: Int = 120): List<Station> =
         stations("/json/stations/search?tag=${enc(tag)}&limit=$limit&hidebroken=true&order=clickcount&reverse=true")
 
     suspend fun countries(): List<CountryInfo> = withContext(Dispatchers.IO) {
@@ -48,7 +48,12 @@ object RadioBrowserApi {
 
     private suspend fun stations(path: String): List<Station> = withContext(Dispatchers.IO) {
         json.decodeFromString<List<Station>>(get(path))
-            .filter { it.streamUrl.startsWith("http://") || it.streamUrl.startsWith("https://") }
+            .mapNotNull { raw ->
+                if (raw.uuid.isBlank()) return@mapNotNull null
+                val cleanUrl = Station.normalizeStreamUrl(raw.urlResolved).ifBlank { Station.normalizeStreamUrl(raw.url) }
+                if (cleanUrl.isBlank()) return@mapNotNull null
+                if (cleanUrl != raw.urlResolved) raw.copy(urlResolved = cleanUrl) else raw
+            }
             .distinctBy { it.streamUrl }
     }
 

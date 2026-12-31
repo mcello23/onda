@@ -11,9 +11,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import io.github.mcello23.onda.BuildConfig
 import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.AppSettings
 import io.github.mcello23.onda.data.AppSettingsStore
+import io.github.mcello23.onda.data.AppUpdater
 import io.github.mcello23.onda.data.BufferProfile
 import io.github.mcello23.onda.data.CountryInfo
 import io.github.mcello23.onda.data.EqPreset
@@ -29,6 +31,7 @@ import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.StationRepo
 import io.github.mcello23.onda.data.StreamQuality
 import io.github.mcello23.onda.data.ThemeMode
+import io.github.mcello23.onda.data.UpdateState
 import io.github.mcello23.onda.playback.AudioFxInfo
 import io.github.mcello23.onda.playback.AudioFxState
 import io.github.mcello23.onda.playback.PlaybackService
@@ -72,6 +75,7 @@ sealed interface Results {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings: StateFlow<AppSettings> = AppSettingsStore.settings
+    val updateState: StateFlow<UpdateState> = AppUpdater.state
     val favorites: StateFlow<List<Station>> = StationRepo.favorites
     val recent: StateFlow<List<Station>> = StationRepo.recent
     val songHistory: StateFlow<List<SongHistoryEntry>> = StationRepo.songHistory
@@ -150,6 +154,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         AppSettingsStore.init(app)
         StationRepo.init(app)
         PodcastRepo.init(app)
+        AppUpdater.init(app)
+        if (BuildConfig.SELF_UPDATE_ENABLED && !BuildConfig.DEBUG) {
+            AppUpdater.checkIfStale(app)
+        }
 
         controllerFuture.addListener({
             runCatching { controllerFuture.get() }.getOrNull()?.let {
@@ -175,10 +183,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // Load Explore results
+        // Load Explore results (debounce only non-empty typed queries so initial load & clear are instant)
         @OptIn(FlowPreview::class)
         viewModelScope.launch {
-            combine(_query.debounce(350), _exploreCountry, _selectedGenreId, retryTick) { q, c, g, _ ->
+            combine(
+                _query.debounce { q -> if (q.isBlank()) 0L else 350L },
+                _exploreCountry,
+                _selectedGenreId,
+                retryTick,
+            ) { q, c, g, _ ->
                 Triple(q, c, g)
             }.collectLatest { (q, c, g) ->
                 loadExplore(q, c, g)
@@ -193,7 +206,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Featured & search Podcasts (refreshes top charts when country changes!)
         @OptIn(FlowPreview::class)
         viewModelScope.launch {
-            combine(_podcastQuery.debounce(400), _homeCountry) { q, c -> q to c }.collectLatest { (q, cc) ->
+            combine(
+                _podcastQuery.debounce { q -> if (q.isBlank()) 0L else 400L },
+                _homeCountry,
+            ) { q, c -> q to c }.collectLatest { (q, cc) ->
                 if (q.isBlank()) {
                     _podcastSearchResults.value = emptyList()
                     _podcastLoading.value = true
@@ -256,35 +272,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun loadExplore(q: String, countryCode: String, genreId: String?) {
         val lang = settings.value.language
-        _results.value = Results.Loading
-        _results.value = try {
-            when {
-                q.isNotBlank() -> Results.Loaded(
-                    L(lang, "Resultados para \"${q.trim()}\"", "Results for \"${q.trim()}\""),
-                    Library.SEARCH,
-                    StationRepo.search(q),
-                )
-                genreId != null -> {
-                    val g = Library.genreById(genreId)
-                    val title = g?.label(lang) ?: genreId
-                    Results.Loaded(
-                        L(lang, "Melhores rádios · $title", "Top stations · $title"),
-                        Library.genreCategory(genreId),
-                        StationRepo.genreStations(genreId),
-                    )
+        when {
+            q.isNotBlank() -> {
+                val quickMatches = StationRepo.matchCurated(q)
+                val header = L(lang, "Resultados para \"${q.trim()}\"", "Results for \"${q.trim()}\"")
+                _results.value = if (quickMatches.isNotEmpty()) {
+                    Results.Loaded(header, Library.SEARCH, quickMatches)
+                } else {
+                    Results.Loading
                 }
-                else -> {
-                    val label = countryLabel(countryCode)
-                    val category = Library.regionCategory(countryCode)
-                    Results.Loaded(
-                        L(lang, "Top estações · $label", "Top stations · $label"),
-                        category,
-                        StationRepo.list(category),
-                    )
+                _results.value = try {
+                    Results.Loaded(header, Library.SEARCH, StationRepo.search(q))
+                } catch (_: Exception) {
+                    if (quickMatches.isNotEmpty()) {
+                        Results.Loaded(header, Library.SEARCH, quickMatches)
+                    } else {
+                        Results.Error(L(lang, "Não foi possível conectar ao diretório. Verifique sua internet.", "Couldn't reach the station directory. Check your connection."))
+                    }
                 }
             }
-        } catch (_: Exception) {
-            Results.Error(L(lang, "Não foi possível conectar ao diretório. Verifique sua internet.", "Couldn't reach the station directory. Check your connection."))
+            genreId != null -> {
+                val g = Library.genreById(genreId)
+                val title = g?.label(lang) ?: genreId
+                val header = L(lang, "Melhores rádios · $title", "Top stations · $title")
+                val category = Library.genreCategory(genreId)
+                val picks = StationRepo.curatedForGenre(genreId)
+                _results.value = if (picks.isNotEmpty()) Results.Loaded(header, category, picks) else Results.Loading
+                _results.value = try {
+                    Results.Loaded(header, category, StationRepo.genreStations(genreId))
+                } catch (_: Exception) {
+                    if (picks.isNotEmpty()) Results.Loaded(header, category, picks)
+                    else Results.Error(L(lang, "Não foi possível conectar ao diretório. Verifique sua internet.", "Couldn't reach the station directory. Check your connection."))
+                }
+            }
+            else -> {
+                val label = countryLabel(countryCode)
+                val category = Library.regionCategory(countryCode)
+                val header = L(lang, "Top estações · $label", "Top stations · $label")
+                val picks = StationRepo.curatedForRegions(listOf(countryCode))
+                _results.value = if (picks.isNotEmpty()) Results.Loaded(header, category, picks) else Results.Loading
+                _results.value = try {
+                    Results.Loaded(header, category, StationRepo.list(category))
+                } catch (_: Exception) {
+                    if (picks.isNotEmpty()) Results.Loaded(header, category, picks)
+                    else Results.Error(L(lang, "Não foi possível conectar ao diretório. Verifique sua internet.", "Couldn't reach the station directory. Check your connection."))
+                }
+            }
         }
     }
 
@@ -454,6 +487,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setHomeFavoritesCollapsed(collapsed: Boolean) {
         AppSettingsStore.update { it.copy(homeFavoritesCollapsed = collapsed) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        AppSettingsStore.update { it.copy(autoCheckUpdates = enabled) }
+        if (enabled && BuildConfig.SELF_UPDATE_ENABLED && !BuildConfig.DEBUG) {
+            AppUpdater.checkIfStale(getApplication())
+        }
+    }
+
+    fun checkForUpdates() {
+        AppSettingsStore.update { it.copy(dismissedUpdateTag = "") }
+        AppUpdater.checkForUpdates(getApplication(), manual = true)
+    }
+
+    fun installUpdate() {
+        AppUpdater.downloadAndInstall(getApplication())
+    }
+
+    fun dismissUpdateBanner(tagName: String) {
+        AppSettingsStore.update { it.copy(dismissedUpdateTag = tagName) }
+    }
+
+    fun onAppResumed() {
+        val app = getApplication<Application>()
+        AppUpdater.onHostResume(app)
+        if (BuildConfig.SELF_UPDATE_ENABLED && !BuildConfig.DEBUG) {
+            AppUpdater.checkIfStale(app)
+        }
     }
 
     fun exportBackupJson(): String = StationRepo.exportBackupJson()

@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -77,12 +78,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
+import coil.request.ImageRequest
 import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.CountryInfo
 import io.github.mcello23.onda.data.Monogram
 import io.github.mcello23.onda.data.SongHistoryEntry
 import io.github.mcello23.onda.data.Station
 import java.net.URLEncoder
+
+private const val MIN_UI_LOGO_PX = 128f
 
 @Composable
 fun StationArt(station: Station, modifier: Modifier, corner: Dp = 16.dp) {
@@ -109,6 +113,8 @@ private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifie
     val currentUrl = urls.getOrNull(attempt)
     val label = remember(name) { Monogram.label(name) }
     val (cStart, cEnd) = remember(name) { Monogram.gradient(name) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
 
     BoxWithConstraints(
         modifier
@@ -141,14 +147,21 @@ private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifie
                 text = label,
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = with(LocalDensity.current) { (maxWidth * if (label.length <= 2) 0.36f else 0.25f).toSp() },
+                fontSize = with(density) { (maxWidth * if (label.length <= 2) 0.36f else 0.25f).toSp() },
                 maxLines = 1,
                 softWrap = false,
             )
         }
         if (currentUrl != null) {
+            val targetPx = with(density) { maxWidth.roundToPx() }.coerceIn(192, 512)
+            val request = remember(context, currentUrl, targetPx) {
+                ImageRequest.Builder(context)
+                    .data(currentUrl)
+                    .size(targetPx)
+                    .build()
+            }
             AsyncImage(
-                model = currentUrl,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -159,12 +172,13 @@ private fun ResilientArtwork(urls: List<String>, name: String, modifier: Modifie
                     when (state) {
                         is AsyncImagePainter.State.Success -> {
                             val okSize = state.painter.intrinsicSize.let {
-                                it.isUnspecified || it.width >= 48f || it.height >= 48f
+                                it.isUnspecified || (it.width >= MIN_UI_LOGO_PX && it.height >= MIN_UI_LOGO_PX)
                             }
                             if (okSize) {
                                 showLogo = true
-                            } else if (attempt + 1 < urls.size) {
-                                attempt++
+                            } else {
+                                showLogo = false
+                                if (attempt + 1 < urls.size) attempt++
                             }
                         }
                         is AsyncImagePainter.State.Error -> {
@@ -185,28 +199,33 @@ fun AnimatedEqualizerBars(
     playing: Boolean = true,
     modifier: Modifier = Modifier.size(16.dp),
 ) {
-    val transition = rememberInfiniteTransition(label = "eq")
-    val b1 by transition.animateFloat(
-        initialValue = 0.25f, targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b1"
-    )
-    val b2 by transition.animateFloat(
-        initialValue = 0.9f, targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b2"
-    )
-    val b3 by transition.animateFloat(
-        initialValue = 0.4f, targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(490, easing = LinearEasing), RepeatMode.Reverse),
-        label = "b3"
-    )
+    val heights = if (playing) {
+        val transition = rememberInfiniteTransition(label = "eq")
+        val b1 by transition.animateFloat(
+            initialValue = 0.25f, targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b1"
+        )
+        val b2 by transition.animateFloat(
+            initialValue = 0.9f, targetValue = 0.2f,
+            animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b2"
+        )
+        val b3 by transition.animateFloat(
+            initialValue = 0.4f, targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(tween(490, easing = LinearEasing), RepeatMode.Reverse),
+            label = "b3"
+        )
+        listOf(b1, b2, b3)
+    } else {
+        listOf(0.3f, 0.5f, 0.3f)
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        listOf(if (playing) b1 else 0.3f, if (playing) b2 else 0.5f, if (playing) b3 else 0.3f).forEach { frac ->
+        heights.forEach { frac ->
             Box(
                 Modifier
                     .weight(1f)

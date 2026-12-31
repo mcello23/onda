@@ -32,6 +32,10 @@ import java.net.InetAddress
 import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -39,16 +43,83 @@ class ArtworkProvider : ContentProvider() {
 
     companion object {
         private const val MAX_BYTES = 2 * 1024 * 1024
-        private const val MAX_SIZE = 512
+        private const val MAX_SIZE = 768
         private const val PERMANENT_TTL_MS = 24 * 3600_000L
         private const val TRANSIENT_TTL_MS = 60_000L
-        private const val MIN_LOGO_SIZE = 48
-        private const val VERSION = "v5"
+        private const val MIN_LOGO_SHORT_SIDE = 96
+        private const val MIN_LOGO_LONG_SIDE = 160
+        private const val MAX_RASTER_UPSCALE = 2.2f
+        private const val MAX_CACHE_BYTES = 28L * 1024 * 1024
+        private const val VERSION = "v6"
         private const val PARAM_SIG = "sig"
+        private const val KEY_FILE_NAME = "art_uri_hmac.key"
 
-        // Per-process random HMAC key so external callers (Android Auto, SystemUI) can only fetch
-        // artwork URIs minted by Onda itself, preventing arbitrary URL fetching / SSRF.
-        private val uriMacKey: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        // Cap concurrent network/decode work so Android Auto grid prefetch cannot exhaust
+        // the app's 16-thread Binder pool or trigger multi-bitmap heap spikes.
+        private val downloadPermits = Semaphore(4)
+        private val keyLocks = ConcurrentHashMap<String, Any>()
+        private val pruneScheduled = AtomicBoolean(false)
+        private val maintenanceExecutor = Executors.newSingleThreadExecutor()
+
+        // Persisted per-install HMAC key (falls back to random key in JVM unit tests) so external
+        // callers (Android Auto, SystemUI) can only fetch URIs minted by Onda, without breaking
+        // cached car/notification URIs when the app process restarts.
+        @Volatile
+        private var uriMacKey: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }
+
+        @Volatile
+        private var keyInitialized = false
+
+        fun init(context: Context) {
+            if (keyInitialized) return
+            synchronized(this) {
+                if (keyInitialized) return
+                runCatching {
+                    val dir = context.applicationContext?.noBackupFilesDir ?: context.filesDir
+                    val keyFile = File(dir, KEY_FILE_NAME)
+                    val loaded = if (keyFile.exists()) keyFile.readBytes() else null
+                    if (loaded != null && loaded.size == 32) {
+                        uriMacKey = loaded
+                    } else {
+                        val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                        keyFile.parentFile?.mkdirs()
+                        keyFile.writeBytes(fresh)
+                        uriMacKey = fresh
+                    }
+                    keyInitialized = true
+                }
+            }
+            scheduleCachePrune(context)
+        }
+
+        private fun scheduleCachePrune(context: Context) {
+            if (!pruneScheduled.compareAndSet(false, true)) return
+            val cacheRoot = runCatching { File(context.applicationContext.cacheDir, "art") }.getOrNull() ?: return
+            maintenanceExecutor.execute {
+                runCatching {
+                    val files = cacheRoot.listFiles() ?: return@execute
+                    // Remove legacy v5 artifacts and cap total disk usage
+                    var total = 0L
+                    val active = mutableListOf<File>()
+                    for (f in files) {
+                        if (f.name.endsWith(".tmp")) {
+                            f.delete()
+                        } else {
+                            total += f.length()
+                            active += f
+                        }
+                    }
+                    if (total > MAX_CACHE_BYTES) {
+                        active.sortBy { it.lastModified() }
+                        for (f in active) {
+                            if (total <= MAX_CACHE_BYTES * 3 / 4) break
+                            val len = f.length()
+                            if (f.delete()) total -= len
+                        }
+                    }
+                }
+            }
+        }
 
         fun uriFor(favicon: String, name: String, fallbackUrl: String = ""): Uri {
             val src = favicon.trim()
@@ -67,7 +138,7 @@ class ArtworkProvider : ContentProvider() {
         }
 
         /**
-         * Generates a crisp 512x512 gradient category tile for Android Auto folders
+         * Generates a crisp 768x768 vector-sharp gradient category tile for Android Auto folders
          * (e.g. Spain, Brazil, World Rock, Jazz, etc.).
          */
         fun categoryUri(badge: String, title: String, colorStart: Int, colorEnd: Int): Uri {
@@ -105,6 +176,23 @@ class ArtworkProvider : ContentProvider() {
             }
             val expected = computeSignature(payload)
             return MessageDigest.isEqual(expected.toByteArray(), provided.toByteArray())
+        }
+
+        internal fun isAcceptableLogoSize(width: Int, height: Int): Boolean {
+            if (width <= 0 || height <= 0) return false
+            val shortSide = minOf(width, height)
+            val longSide = maxOf(width, height)
+            return (width >= 128 && height >= 128) ||
+                (shortSide >= MIN_LOGO_SHORT_SIDE && longSide >= MIN_LOGO_LONG_SIDE)
+        }
+
+        internal fun computeSampleSize(width: Int, height: Int, maxDim: Int = MAX_SIZE): Int {
+            var sample = 1
+            val longest = maxOf(width, height)
+            while (longest / (sample * 2) >= maxDim) {
+                sample *= 2
+            }
+            return sample
         }
 
         internal fun isPublicAddress(address: InetAddress): Boolean {
@@ -173,18 +261,24 @@ class ArtworkProvider : ContentProvider() {
                 out
             }.getOrNull()
 
-        private fun isHttp(s: String) = s.startsWith("http://") || s.startsWith("https://")
+        private fun isHttp(s: String) =
+            (s.startsWith("http://") || s.startsWith("https://")) && s.none { it.isWhitespace() }
     }
 
-    override fun onCreate() = true
+    override fun onCreate(): Boolean {
+        context?.let(::init)
+        return true
+    }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val ctx = context ?: throw IOException("Context unavailable")
+        init(ctx)
         if (mode != "r") throw SecurityException("ArtworkProvider is read-only")
         val sameUid = Binder.getCallingUid() == Process.myUid()
         if (!sameUid && !hasValidSignature(uri)) {
             throw SecurityException("Unauthorized artwork URI")
         }
-        val dir = File(context!!.cacheDir, "art").apply { mkdirs() }
+        val dir = File(ctx.cacheDir, "art").apply { mkdirs() }
         if (uri.pathSegments.firstOrNull() == "cat") {
             val badge = uri.getQueryParameter("b").orEmpty()
             val title = uri.getQueryParameter("t").orEmpty()
@@ -206,40 +300,74 @@ class ArtworkProvider : ContentProvider() {
         val key = sha1("$VERSION:cat:$badge:$title:$startColor:$endColor")
         val file = File(dir, "$key.png")
         if (file.exists()) return file
-        val bitmap = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, MAX_SIZE.toFloat(), MAX_SIZE.toFloat(), startColor, endColor, Shader.TileMode.CLAMP)
-        }
-        canvas.drawRect(0f, 0f, MAX_SIZE.toFloat(), MAX_SIZE.toFloat(), bgPaint)
-
-        val decorLight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(34, 255, 255, 255) }
-        val decorDark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 0, 0, 0) }
-        canvas.drawCircle(MAX_SIZE * 0.84f, MAX_SIZE * 0.16f, MAX_SIZE * 0.36f, decorLight)
-        canvas.drawCircle(MAX_SIZE * 0.15f, MAX_SIZE * 0.86f, MAX_SIZE * 0.30f, decorDark)
-
-        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            textSize = MAX_SIZE * if (badge.length <= 2) 0.34f else 0.24f
-        }
-        val bw = badgePaint.measureText(badge)
-        if (bw > MAX_SIZE * 0.78f) badgePaint.textSize *= (MAX_SIZE * 0.78f) / bw
-        canvas.drawText(badge, MAX_SIZE / 2f, MAX_SIZE * 0.50f, badgePaint)
-
-        if (title.isNotBlank()) {
-            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(235, 255, 255, 255)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-                textSize = MAX_SIZE * 0.105f
+        return withKeyLock(key) {
+            if (file.exists()) return@withKeyLock file
+            val size = MAX_SIZE.toFloat()
+            val bitmap = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, 0f, size, size, startColor, endColor, Shader.TileMode.CLAMP)
             }
-            val tw = titlePaint.measureText(title)
-            if (tw > MAX_SIZE * 0.84f) titlePaint.textSize *= (MAX_SIZE * 0.84f) / tw
-            canvas.drawText(title, MAX_SIZE / 2f, MAX_SIZE * 0.76f, titlePaint)
+            canvas.drawRect(0f, 0f, size, size, bgPaint)
+
+            // Crisp vector-drawn ambient geometry (renders razor-sharp at any car display DPI)
+            val decorLight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(36, 255, 255, 255) }
+            val decorDark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(52, 0, 0, 0) }
+            canvas.drawCircle(size * 0.85f, size * 0.15f, size * 0.36f, decorLight)
+            canvas.drawCircle(size * 0.14f, size * 0.86f, size * 0.30f, decorDark)
+
+            // Elevated glass emblem pill behind the vector-crisp typographic badge
+            val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(44, 255, 255, 255) }
+            val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.008f
+                color = Color.argb(82, 255, 255, 255)
+            }
+            val cleanBadge = badge.trim().ifBlank { Monogram.label(title) }
+            val codePoints = cleanBadge.codePointCount(0, cleanBadge.length)
+            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                letterSpacing = 0.04f
+                textSize = size * when {
+                    codePoints <= 2 -> 0.24f
+                    codePoints <= 4 -> 0.19f
+                    else -> 0.15f
+                }
+            }
+            val bw = badgePaint.measureText(cleanBadge)
+            if (bw > size * 0.68f) badgePaint.textSize *= (size * 0.68f) / bw
+            val measuredW = badgePaint.measureText(cleanBadge)
+            val pillW = (measuredW + size * 0.20f).coerceAtLeast(size * 0.36f)
+            val pillH = size * 0.30f
+            val pillCenterY = if (title.isNotBlank()) size * 0.41f else size * 0.50f
+            val pillRect = RectF(
+                (size - pillW) / 2f,
+                pillCenterY - pillH / 2f,
+                (size + pillW) / 2f,
+                pillCenterY + pillH / 2f,
+            )
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillFill)
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillStroke)
+
+            val badgeY = pillCenterY - (badgePaint.descent() + badgePaint.ascent()) / 2f
+            canvas.drawText(cleanBadge, size / 2f, badgeY, badgePaint)
+
+            if (title.isNotBlank()) {
+                val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(245, 255, 255, 255)
+                    typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                    textAlign = Paint.Align.CENTER
+                    letterSpacing = 0.03f
+                    textSize = size * 0.105f
+                }
+                val tw = titlePaint.measureText(title)
+                if (tw > size * 0.84f) titlePaint.textSize *= (size * 0.84f) / tw
+                canvas.drawText(title, size / 2f, size * 0.77f, titlePaint)
+            }
+            write(dir, key, file, encode(bitmap))
         }
-        return write(dir, key, file, encode(bitmap))
     }
 
     private fun logo(dir: File, src: String): File? {
@@ -247,52 +375,84 @@ class ArtworkProvider : ContentProvider() {
         val file = File(dir, "$key.png")
         if (file.exists()) return file
         val bad = File(dir, "$key.bad")
-        if (bad.exists()) {
-            val ttl = if (bad.readText() == "p") PERMANENT_TTL_MS else TRANSIENT_TTL_MS
-            if (System.currentTimeMillis() - bad.lastModified() < ttl) return null
+        if (isFreshBadMarker(bad)) return null
+
+        return withKeyLock(key) {
+            if (file.exists()) return@withKeyLock file
+            if (isFreshBadMarker(bad)) return@withKeyLock null
+
+            downloadPermits.acquire()
+            try {
+                val png = toPng(download(src)) ?: throw PermanentFailure("Undecodable or low-res image")
+                write(dir, key, file, png)
+            } catch (_: PermanentFailure) {
+                runCatching { bad.writeText("p") }
+                null
+            } catch (_: IOException) {
+                runCatching { bad.writeText("t") }
+                null
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                runCatching { bad.writeText("p") }
+                null
+            } catch (_: Throwable) {
+                runCatching { bad.writeText("p") }
+                null
+            } finally {
+                downloadPermits.release()
+            }
         }
-        return try {
-            val png = toPng(download(src)) ?: throw PermanentFailure("Undecodable or tiny image")
-            write(dir, key, file, png)
-        } catch (_: PermanentFailure) {
-            bad.writeText("p")
-            null
-        } catch (_: IOException) {
-            bad.writeText("t")
-            null
-        }
+    }
+
+    private fun isFreshBadMarker(bad: File): Boolean {
+        if (!bad.exists()) return false
+        val ttl = if (runCatching { bad.readText() }.getOrNull() == "p") PERMANENT_TTL_MS else TRANSIENT_TTL_MS
+        return System.currentTimeMillis() - bad.lastModified() < ttl
     }
 
     private fun monogram(dir: File, name: String): File {
         val key = sha1("$VERSION:tile:$name")
         val file = File(dir, "$key.png")
         if (file.exists()) return file
-        val bitmap = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val (startColor, endColor) = Monogram.gradient(name)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, MAX_SIZE.toFloat(), MAX_SIZE.toFloat(), startColor, endColor, Shader.TileMode.CLAMP)
-        }
-        canvas.drawRect(0f, 0f, MAX_SIZE.toFloat(), MAX_SIZE.toFloat(), bgPaint)
+        return withKeyLock(key) {
+            if (file.exists()) return@withKeyLock file
+            val size = MAX_SIZE.toFloat()
+            val bitmap = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val (startColor, endColor) = Monogram.gradient(name)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, 0f, size, size, startColor, endColor, Shader.TileMode.CLAMP)
+            }
+            canvas.drawRect(0f, 0f, size, size, bgPaint)
 
-        val decorLight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(30, 255, 255, 255) }
-        val decorDark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(45, 0, 0, 0) }
-        canvas.drawCircle(MAX_SIZE * 0.84f, MAX_SIZE * 0.16f, MAX_SIZE * 0.34f, decorLight)
-        canvas.drawCircle(MAX_SIZE * 0.14f, MAX_SIZE * 0.88f, MAX_SIZE * 0.28f, decorDark)
+            val decorLight = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(32, 255, 255, 255) }
+            val decorDark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(48, 0, 0, 0) }
+            canvas.drawCircle(size * 0.84f, size * 0.16f, size * 0.34f, decorLight)
+            canvas.drawCircle(size * 0.14f, size * 0.88f, size * 0.28f, decorDark)
 
-        val label = Monogram.label(name)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-            textSize = MAX_SIZE * if (label.length <= 2) 0.40f else 0.28f
+            val label = Monogram.label(name)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                textSize = size * if (label.length <= 2) 0.40f else 0.28f
+            }
+            val width = paint.measureText(label)
+            val maxWidth = size * 0.80f
+            if (width > maxWidth) paint.textSize *= maxWidth / width
+            val y = size / 2f - (paint.descent() + paint.ascent()) / 2f
+            canvas.drawText(label, size / 2f, y, paint)
+            write(dir, key, file, encode(bitmap))
         }
-        val width = paint.measureText(label)
-        val maxWidth = MAX_SIZE * 0.80f
-        if (width > maxWidth) paint.textSize *= maxWidth / width
-        val y = MAX_SIZE / 2f - (paint.descent() + paint.ascent()) / 2f
-        canvas.drawText(label, MAX_SIZE / 2f, y, paint)
-        return write(dir, key, file, encode(bitmap))
+    }
+
+    private inline fun <T> withKeyLock(key: String, block: () -> T): T {
+        val lock = keyLocks.computeIfAbsent(key) { Any() }
+        return try {
+            synchronized(lock) { block() }
+        } finally {
+            keyLocks.remove(key, lock)
+        }
     }
 
     private fun write(dir: File, key: String, file: File, png: ByteArray): File {
@@ -311,10 +471,11 @@ class ArtworkProvider : ContentProvider() {
             if (!isSafePublicUrl(url)) throw PermanentFailure("Blocked non-public artwork URL")
             val conn = url.openConnection() as HttpURLConnection
             try {
-                conn.connectTimeout = 6_000
-                conn.readTimeout = 8_000
+                conn.connectTimeout = 4_000
+                conn.readTimeout = 5_500
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("User-Agent", RadioBrowserApi.USER_AGENT)
+                conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/svg+xml,image/*,*/*;q=0.8")
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location") ?: throw PermanentFailure("Redirect without location")
@@ -346,48 +507,98 @@ class ArtworkProvider : ContentProvider() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return svgToPng(bytes)
-        if (bounds.outWidth < MIN_LOGO_SIZE && bounds.outHeight < MIN_LOGO_SIZE) return null
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= MAX_SIZE && bounds.outHeight / (sample * 2) >= MAX_SIZE) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: return null
-        return encode(onTile(bitmap))
+        if (!isAcceptableLogoSize(bounds.outWidth, bounds.outHeight)) return null
+        val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, MAX_SIZE)
+        val bitmap = BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            },
+        ) ?: return null
+        return encode(onTile(bitmap, isVector = false))
     }
 
-    private fun onTile(logo: Bitmap): Bitmap {
+    private fun onTile(logo: Bitmap, isVector: Boolean): Bitmap {
+        val size = MAX_SIZE.toFloat()
         val tile = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(tile)
-        canvas.drawColor(Color.WHITE)
-        val inner = MAX_SIZE * 0.86f
-        val scale = minOf(inner / logo.width, inner / logo.height)
+        val inner = size * 0.86f
+        val idealScale = minOf(inner / logo.width, inner / logo.height)
+        val scale = if (isVector) idealScale else minOf(idealScale, MAX_RASTER_UPSCALE)
         val w = logo.width * scale
         val h = logo.height * scale
-        val left = (MAX_SIZE - w) / 2f
-        val top = (MAX_SIZE - h) / 2f
-        canvas.drawBitmap(logo, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        val left = (size - w) / 2f
+        val top = (size - h) / 2f
+
+        if (maxOf(w, h) < inner * 0.82f) {
+            // Medium-res touch icon (e.g. 180-256px): frame cleanly on a crisp card without over-stretching pixels
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, size, size,
+                    Color.rgb(241, 245, 249),
+                    Color.rgb(226, 232, 240),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, size, size, bgPaint)
+            val pad = size * 0.055f
+            val cardSide = (maxOf(w, h) + pad * 2f).coerceAtMost(size * 0.88f)
+            val cardLeft = (size - cardSide) / 2f
+            val cardRect = RectF(cardLeft, cardLeft, cardLeft + cardSide, cardLeft + cardSide)
+            val corner = cardSide * 0.18f
+            val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            val cardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.004f
+                color = Color.argb(26, 15, 23, 42)
+            }
+            canvas.drawRoundRect(cardRect, corner, corner, cardFill)
+            canvas.drawRoundRect(cardRect, corner, corner, cardStroke)
+        } else {
+            canvas.drawColor(Color.WHITE)
+        }
+
+        val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmap(logo, null, RectF(left, top, left + w, top + h), drawPaint)
         logo.recycle()
         return tile
     }
 
     private fun encode(bitmap: Bitmap): ByteArray {
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        bitmap.recycle()
+        val out = ByteArrayOutputStream(64 * 1024)
+        try {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } finally {
+            bitmap.recycle()
+        }
         return out.toByteArray()
     }
 
-    private fun svgToPng(bytes: ByteArray): ByteArray? = try {
-        val svg = SVG.getFromInputStream(bytes.inputStream())
-        if (svg.documentViewBox == null && svg.documentWidth > 0 && svg.documentHeight > 0) {
-            svg.setDocumentViewBox(0f, 0f, svg.documentWidth, svg.documentHeight)
+    private fun svgToPng(bytes: ByteArray): ByteArray? {
+        var bitmap: Bitmap? = null
+        return try {
+            val svg = SVG.getFromInputStream(bytes.inputStream())
+            if (svg.documentViewBox == null && svg.documentWidth > 0 && svg.documentHeight > 0) {
+                svg.setDocumentViewBox(0f, 0f, svg.documentWidth, svg.documentHeight)
+            }
+            svg.setDocumentWidth("100%")
+            svg.setDocumentHeight("100%")
+            val bmp = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+            svg.renderToCanvas(Canvas(bmp))
+            bitmap = null
+            encode(onTile(bmp, isVector = true))
+        } catch (_: OutOfMemoryError) {
+            bitmap?.recycle()
+            System.gc()
+            null
+        } catch (_: Throwable) {
+            bitmap?.recycle()
+            null
         }
-        svg.setDocumentWidth("100%")
-        svg.setDocumentHeight("100%")
-        val bitmap = Bitmap.createBitmap(MAX_SIZE, MAX_SIZE, Bitmap.Config.ARGB_8888)
-        svg.renderToCanvas(Canvas(bitmap))
-        encode(onTile(bitmap))
-    } catch (_: Exception) {
-        null
     }
 
     private class PermanentFailure(message: String) : IOException(message)

@@ -28,6 +28,12 @@ val hasReleaseSigning = releaseStoreFile != null &&
     releaseKeyAlias != null &&
     releaseKeyPassword != null
 
+val isPlayStoreBuild = project.findProperty("playStoreBuild")?.toString()?.toBoolean() == true
+val baseVersionCode = 8
+val baseVersionName = "1.2.3"
+val resolvedVersionCode = System.getenv("ONDA_VERSION_CODE")?.toIntOrNull() ?: baseVersionCode
+val resolvedVersionName = System.getenv("ONDA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: baseVersionName
+
 android {
     namespace = "io.github.mcello23.onda"
     compileSdk = 36
@@ -36,8 +42,16 @@ android {
         applicationId = "io.github.mcello23.onda"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.2.2"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+        buildConfigField("boolean", "SELF_UPDATE_ENABLED", (!isPlayStoreBuild).toString())
+    }
+
+    if (!isPlayStoreBuild) {
+        sourceSets {
+            getByName("debug").manifest.srcFile("src/selfUpdate/AndroidManifest.xml")
+            getByName("release").manifest.srcFile("src/selfUpdate/AndroidManifest.xml")
+        }
     }
 
     signingConfigs {
@@ -87,6 +101,7 @@ dependencies {
     val media3 = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-session:$media3")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

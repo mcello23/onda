@@ -175,4 +175,63 @@ class StationRepoTest {
 
         assertTrue(StationRepo.importBackupJson("{not valid json").isFailure)
     }
+
+    @Test
+    fun bestVariantsPromotesHdStreamOverLowBitrateAndPicksSharpestFavicon() {
+        val lowWithTinyIcon = Station(
+            uuid = "rb-low-64",
+            name = "Radio Onda (64k)",
+            urlResolved = "https://stream.example.com/onda-64.mp3",
+            favicon = "https://example.com/favicon.ico",
+            homepage = "https://onda.example.com",
+            country = "Spain",
+            countrycode = "ES",
+            codec = "MP3",
+            bitrate = 64,
+        )
+        val hdWithoutIcon = Station(
+            uuid = "rb-hd-192",
+            name = "Radio Onda HD 192kbps",
+            urlResolved = "https://stream.example.com/onda-192.aac",
+            favicon = "",
+            country = "Spain",
+            countrycode = "ES",
+            codec = "AAC",
+            bitrate = 192,
+        )
+        val midWithHiResLogo = Station(
+            uuid = "rb-mid-128",
+            name = "Radio Onda FM",
+            urlResolved = "https://stream.example.com/onda-128.mp3",
+            favicon = "https://cdn.example.com/logos/600x600/onda.png",
+            country = "Spain",
+            countrycode = "ES",
+            codec = "MP3",
+            bitrate = 128,
+        )
+
+        val grouped = StationRepo.bestVariants(listOf(lowWithTinyIcon, hdWithoutIcon, midWithHiResLogo))
+        assertEquals(1, grouped.size)
+        val winner = grouped.first()
+        assertEquals("https://stream.example.com/onda-192.aac", winner.streamUrl)
+        assertEquals(192, winner.bitrate)
+        assertEquals("AAC", winner.codec)
+        assertEquals("https://cdn.example.com/logos/600x600/onda.png", winner.favicon)
+        assertEquals("https://onda.example.com", winner.homepage)
+        assertEquals(3, winner.allStreamVariants().size)
+    }
+
+    @Test
+    fun trimMemoryRetainsCuratedFavoritesAndRecentStations() {
+        val fav = Station(uuid = "custom-fav-1", name = "My Fav", url = "https://example.com/fav.aac")
+        val rec = Station(uuid = "custom-rec-1", name = "My Rec", url = "https://example.com/rec.aac")
+        StationRepo.toggleFavorite(fav)
+        StationRepo.onPlayed(Library.RECENT, rec)
+
+        StationRepo.trimMemory()
+
+        assertTrue(StationRepo.cached(StationRepo.curated.first().uuid) != null)
+        assertTrue(StationRepo.cached(fav.uuid) != null)
+        assertTrue(StationRepo.cached(rec.uuid) != null)
+    }
 }

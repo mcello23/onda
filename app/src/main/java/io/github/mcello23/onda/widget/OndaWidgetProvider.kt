@@ -92,17 +92,14 @@ class OndaWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
-            ACTION_TOGGLE -> forwardToService(context, PlaybackService.ACTION_WIDGET_TOGGLE)
-            ACTION_NEXT -> forwardToService(context, PlaybackService.ACTION_WIDGET_NEXT)
-            ACTION_PREV -> forwardToService(context, PlaybackService.ACTION_WIDGET_PREV)
+            ACTION_TOGGLE -> dispatchWidgetCommand(context, PlaybackService.ACTION_WIDGET_TOGGLE)
+            ACTION_NEXT -> dispatchWidgetCommand(context, PlaybackService.ACTION_WIDGET_NEXT)
+            ACTION_PREV -> dispatchWidgetCommand(context, PlaybackService.ACTION_WIDGET_PREV)
             ACTION_PLAY_FAVORITE -> {
                 val uuid = intent.getStringExtra(PlaybackService.EXTRA_STATION_UUID)
                 if (!uuid.isNullOrBlank()) {
-                    val svc = Intent(context, PlaybackService::class.java).apply {
-                        action = PlaybackService.ACTION_WIDGET_PLAY_STATION
-                        putExtra(PlaybackService.EXTRA_STATION_UUID, uuid)
-                    }
-                    ContextCompat.startForegroundService(context, svc)
+                    val args = Bundle().apply { putString(PlaybackService.EXTRA_STATION_UUID, uuid) }
+                    dispatchWidgetCommand(context, PlaybackService.ACTION_WIDGET_PLAY_STATION, args)
                 }
             }
         }
@@ -123,8 +120,36 @@ class OndaWidgetProvider : AppWidgetProvider() {
         WidgetUpdater.pushToLaunchers(context, refreshFavoritesGrid = true)
     }
 
-    private fun forwardToService(context: Context, serviceAction: String) {
-        val svc = Intent(context, PlaybackService::class.java).apply { action = serviceAction }
-        ContextCompat.startForegroundService(context, svc)
+    private fun dispatchWidgetCommand(context: Context, action: String, args: Bundle = Bundle.EMPTY) {
+        val app = context.applicationContext
+        val pendingResult = goAsync()
+        val token = androidx.media3.session.SessionToken(app, android.content.ComponentName(app, PlaybackService::class.java))
+        val future = androidx.media3.session.MediaController.Builder(app, token).buildAsync()
+        future.addListener(
+            {
+                try {
+                    val controller = runCatching { future.get() }.getOrNull()
+                    if (controller != null) {
+                        val cmdFuture = controller.sendCustomCommand(
+                            androidx.media3.session.SessionCommand(action, Bundle.EMPTY),
+                            args,
+                        )
+                        cmdFuture.addListener(
+                            {
+                                androidx.media3.session.MediaController.releaseFuture(future)
+                                runCatching { pendingResult.finish() }
+                            },
+                            ContextCompat.getMainExecutor(app),
+                        )
+                    } else {
+                        runCatching { pendingResult.finish() }
+                    }
+                } catch (_: Throwable) {
+                    androidx.media3.session.MediaController.releaseFuture(future)
+                    runCatching { pendingResult.finish() }
+                }
+            },
+            ContextCompat.getMainExecutor(app),
+        )
     }
 }

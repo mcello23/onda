@@ -18,6 +18,7 @@ data class StreamVariant(
     val hls: Int = 0,
 ) {
     val isHls: Boolean get() = hls == 1 || url.contains(".m3u8", ignoreCase = true)
+    val isDash: Boolean get() = url.contains(".mpd", ignoreCase = true)
 }
 
 @Serializable
@@ -39,12 +40,69 @@ data class Station(
     companion object {
         const val CURATED_PREFIX = "onda-"
         const val CUSTOM_PREFIX = "custom-"
+
+        private val UNSUPPORTED_PLAYLIST_REGEX = Regex(
+            "\\.(pls|asx|ram|smil|wax|wvx|m3u)(\\?.*)?$",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun normalizeStreamUrl(raw: String): String {
+            var u = raw.trim()
+            if (u.isEmpty() || u.any { it.isWhitespace() }) return ""
+            if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+                return ""
+            }
+            // Revma streams sometimes expose an .xspf suffix while the base URL is the direct audio stream
+            if (u.contains("revma.com/", ignoreCase = true) && u.endsWith(".xspf", ignoreCase = true)) {
+                u = u.dropLast(5)
+            }
+            if (u.endsWith(".xspf", ignoreCase = true) || UNSUPPORTED_PLAYLIST_REGEX.containsMatchIn(u)) {
+                return ""
+            }
+            return u
+        }
+
+        internal fun hdScore(v: StreamVariant, onWifi: Boolean): Int {
+            val codecBonus = when {
+                v.codec.contains("AAC", ignoreCase = true) || v.codec.contains("OPUS", ignoreCase = true) -> 28
+                v.codec.contains("FLAC", ignoreCase = true) -> if (onWifi) 32 else -15
+                v.codec.contains("OGG", ignoreCase = true) -> 18
+                v.codec.contains("MP3", ignoreCase = true) -> 10
+                else -> 0
+            }
+            val hlsBonus = if (v.isHls || v.isDash) 22 else 0
+            val httpsBonus = if (v.url.startsWith("https://", ignoreCase = true)) 8 else 0
+            val br = v.bitrate
+            val bitrateScore = if (onWifi) {
+                when {
+                    br >= 128 -> 200 + br.coerceAtMost(360)
+                    br in 96..127 -> 140 + br
+                    br == 0 -> if (v.isHls || v.isDash) 290 else 190
+                    br in 65..95 -> 70 + br
+                    else -> -160 + br // Strongly avoid <= 64k muffled streams when HD exists
+                }
+            } else {
+                // Driving on 4G/5G cellular: prioritize crisp 128k-256k HD sweet spot, fall back to >256k HD before <128k, and strongly avoid <=64k
+                when {
+                    br in 128..256 -> 340 + (br / 4)
+                    br > 256 -> 280 + (br.coerceAtMost(320) / 8)
+                    br == 0 -> if (v.isHls || v.isDash) 300 else 210
+                    br in 96..127 -> 190 + (br / 2)
+                    br in 65..95 -> 100 + (br / 2)
+                    else -> -180 + br
+                }
+            }
+            return bitrateScore + codecBonus + hlsBonus + httpsBonus
+        }
     }
 
     val isCurated: Boolean get() = uuid.startsWith(CURATED_PREFIX)
     val isCustom: Boolean get() = uuid.startsWith(CUSTOM_PREFIX)
 
-    val streamUrl: String get() = urlResolved.ifBlank { url }.trim()
+    val streamUrl: String
+        get() = normalizeStreamUrl(urlResolved)
+            .ifBlank { normalizeStreamUrl(url) }
+            .ifBlank { urlResolved.ifBlank { url }.trim() }
 
     val displayName: String get() = name.trim().ifBlank { "Estação sem nome" }
 
@@ -65,38 +123,59 @@ data class Station(
 
     /**
      * Secondary logo URL derived from the station's homepage (via Google S2 high-res favicon service).
-     * Used automatically when a station from Radio Browser has an empty or broken favicon.
+     * ArtworkProvider rejects responses < 128px so tiny 16-64px favicons fall back to crisp Monograms.
      */
     val fallbackLogoUrl: String
         get() {
             val host = extractHost(homepage).ifBlank { extractHost(favicon) }
-            if (host.isBlank() || host.contains("wikimedia.org") || host.contains("streamtheworld")) return ""
+            if (host.isBlank() ||
+                host.contains("wikimedia.org") ||
+                host.contains("streamtheworld") ||
+                host.contains("clearbit.com") ||
+                host.contains("gstatic.com")
+            ) {
+                return ""
+            }
             return "https://www.google.com/s2/favicons?domain=${Uri.encode(host)}&sz=256"
         }
 
     fun allStreamVariants(): List<StreamVariant> {
-        val primary = StreamVariant(streamUrl, codec, bitrate, hls)
-        val combined = (listOf(primary) + variants).filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
-        return combined.distinctBy { it.url }
+        val primaryUrl = normalizeStreamUrl(urlResolved).ifBlank { normalizeStreamUrl(url) }
+        val primary = if (primaryUrl.isNotBlank()) listOf(StreamVariant(primaryUrl, codec, bitrate, hls)) else emptyList()
+        val normalizedExtras = variants.mapNotNull { v ->
+            val clean = normalizeStreamUrl(v.url)
+            if (clean.isBlank()) null else v.copy(url = clean)
+        }
+        return (primary + normalizedExtras).distinctBy { it.url }
     }
 
     fun preferredVariant(quality: StreamQuality, onWifi: Boolean): StreamVariant {
         val all = allStreamVariants()
         if (all.size <= 1) return all.firstOrNull() ?: StreamVariant(streamUrl, codec, bitrate, hls)
-        val preferLow = quality == StreamQuality.DATA_SAVER || (quality == StreamQuality.AUTO && !onWifi)
-        return if (preferLow) {
-            all.minByOrNull { v ->
-                val aacBonus = if (v.codec.contains("AAC", ignoreCase = true)) -30 else 0
-                val br = if (v.bitrate > 0) v.bitrate else 128
-                br + aacBonus
-            } ?: all.first()
-        } else {
-            all.maxByOrNull { v ->
-                val hlsBonus = if (v.isHls) 25 else 0
-                val aacBonus = if (v.codec.contains("AAC", ignoreCase = true)) 20 else 0
-                v.bitrate.coerceAtMost(320) + hlsBonus + aacBonus
-            } ?: all.first()
+        return when (quality) {
+            StreamQuality.DATA_SAVER -> {
+                all.minByOrNull { v ->
+                    val aacBonus = if (v.codec.contains("AAC", ignoreCase = true)) -30 else 0
+                    val br = if (v.bitrate > 0) v.bitrate else 128
+                    br + aacBonus
+                } ?: all.first()
+            }
+            StreamQuality.HIGH -> all.maxByOrNull { hdScore(it, onWifi = true) } ?: all.first()
+            StreamQuality.AUTO -> all.maxByOrNull { hdScore(it, onWifi = onWifi) } ?: all.first()
         }
+    }
+
+    fun orderedFallbackVariants(quality: StreamQuality, onWifi: Boolean): List<StreamVariant> {
+        val all = allStreamVariants()
+        if (all.size <= 1) return all
+        val preferred = preferredVariant(quality, onWifi)
+        val rest = all.filterNot { it.url == preferred.url }
+        val sortedRest = when (quality) {
+            StreamQuality.DATA_SAVER -> rest.sortedBy { if (it.bitrate > 0) it.bitrate else 128 }
+            StreamQuality.HIGH -> rest.sortedByDescending { hdScore(it, onWifi = true) }
+            StreamQuality.AUTO -> rest.sortedByDescending { hdScore(it, onWifi = onWifi) }
+        }
+        return listOf(preferred) + sortedRest
     }
 
     fun toMediaItem(
@@ -108,7 +187,11 @@ data class Station(
     ): MediaItem {
         val variant = overrideVariant ?: preferredVariant(quality, onWifi)
         val uri = variant.url.ifBlank { streamUrl }
-        val isHls = variant.isHls
+        val mimeType = when {
+            variant.isHls -> MimeTypes.APPLICATION_M3U8
+            variant.isDash -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
         val qLabel = listOfNotNull(
             variant.codec.takeIf { it.isNotBlank() && !it.equals("UNKNOWN", ignoreCase = true) },
             variant.bitrate.takeIf { it > 0 }?.let { "${it}k" }
@@ -133,7 +216,7 @@ data class Station(
         return MediaItem.Builder()
             .setMediaId(Library.mediaId(category, uuid))
             .setUri(uri)
-            .setMimeType(if (isHls) MimeTypes.APPLICATION_M3U8 else null)
+            .setMimeType(mimeType)
             .setMediaMetadata(metaBuilder.build())
             .build()
     }

@@ -39,9 +39,9 @@ fun StreamQuality.label(lang: AppLanguage): String = when (this) {
 }
 
 fun StreamQuality.description(lang: AppLanguage): String = when (this) {
-    StreamQuality.AUTO -> L(lang, "Prioriza maior bitrate no Wi-Fi e AAC+ econômico no 4G/5G", "High bitrate on Wi-Fi, efficient AAC+ on cellular")
-    StreamQuality.HIGH -> L(lang, "Sempre escolhe o stream de maior qualidade disponível", "Always chooses the highest quality stream available")
-    StreamQuality.DATA_SAVER -> L(lang, "Menor consumo de dados móveis priorizando AAC+", "Lower mobile data usage prioritizing AAC+")
+    StreamQuality.AUTO -> L(lang, "Prioriza áudio HD (128k–320k) no Wi-Fi e no 4G/5G do carro", "Prioritizes HD audio (128k–320k) on Wi-Fi and car 4G/5G")
+    StreamQuality.HIGH -> L(lang, "Sempre escolhe o stream de maior bitrate disponível", "Always chooses the highest bitrate stream available")
+    StreamQuality.DATA_SAVER -> L(lang, "Menor consumo de dados móveis priorizando AAC+ compacto", "Lower mobile data usage prioritizing compact AAC+")
 }
 
 fun BufferProfile.label(lang: AppLanguage): String = when (this) {

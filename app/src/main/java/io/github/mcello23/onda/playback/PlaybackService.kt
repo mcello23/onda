@@ -17,18 +17,25 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -39,6 +46,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import io.github.mcello23.onda.MainActivity
 import io.github.mcello23.onda.R
 import io.github.mcello23.onda.data.AppLanguage
@@ -59,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -90,6 +99,10 @@ class PlaybackService : MediaLibraryService() {
         val CMD_SET_SLEEP_TIMER = SessionCommand(ACTION_SET_SLEEP_TIMER, Bundle.EMPTY)
         val CMD_SET_SPEED = SessionCommand(ACTION_SET_SPEED, Bundle.EMPTY)
         val CMD_APPLY_AUDIO_FX = SessionCommand(ACTION_APPLY_AUDIO_FX, Bundle.EMPTY)
+        val CMD_WIDGET_TOGGLE = SessionCommand(ACTION_WIDGET_TOGGLE, Bundle.EMPTY)
+        val CMD_WIDGET_NEXT = SessionCommand(ACTION_WIDGET_NEXT, Bundle.EMPTY)
+        val CMD_WIDGET_PREV = SessionCommand(ACTION_WIDGET_PREV, Bundle.EMPTY)
+        val CMD_WIDGET_PLAY_STATION = SessionCommand(ACTION_WIDGET_PLAY_STATION, Bundle.EMPTY)
 
         // Official Android Auto MediaConstants keys
         private const val KEY_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
@@ -98,12 +111,13 @@ class PlaybackService : MediaLibraryService() {
         private const val KEY_GROUP_TITLE = "android.media.browse.CONTENT_STYLE_GROUP_TITLE"
         private const val STYLE_LIST = 1
         private const val STYLE_GRID = 2
-        private const val STYLE_CATEGORY_GRID = 4
 
         private val SPEED_STEPS = listOf(1.0f, 1.25f, 1.5f, 2.0f)
         private const val RESUME_AT_LIVE_AFTER_MS = 3_000L
         private const val MAX_RETRIES = 30
         private const val MAX_LOADER_ERRORS = 60
+        private const val MAX_QUEUE_ITEMS = 30
+        private const val MAX_SESSION_BITMAP_PX = 768
         private val UNRECOVERABLE_ERRORS = setOf(
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
@@ -119,13 +133,15 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
     private val audioFx = AudioFxManager()
+    private val bitmapExecutor = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaLibrarySession
 
     private var interruptedAt = 0L
     private var retries = 0
     private var lastMediaId: String? = null
-    private var triedVariantUrls = mutableSetOf<String>()
+    private val triedVariantUrls = mutableSetOf<String>()
+    private val retriedFlippedMimeUrls = mutableSetOf<String>()
     private var pendingPodcastSeekMs: Long = C.TIME_UNSET
     private var sleepTimerJob: Job? = null
     private var sleepEndOfEpisode = false
@@ -141,6 +157,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         AppSettingsStore.init(this)
+        ArtworkProvider.init(this)
         StationRepo.init(this)
         PodcastRepo.init(this)
 
@@ -171,8 +188,17 @@ class PlaybackService : MediaLibraryService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val bitmapLoader = CacheBitmapLoader(
+            DataSourceBitmapLoader(
+                bitmapExecutor,
+                DefaultDataSource.Factory(this),
+                null,
+                MAX_SESSION_BITMAP_PX,
+            )
+        )
         session = MediaLibrarySession.Builder(this, sessionPlayer, libraryCallback)
             .setSessionActivity(openApp)
+            .setBitmapLoader(bitmapLoader)
             .setCustomLayout(radioButtons(false))
             .build()
 
@@ -188,6 +214,11 @@ class PlaybackService : MediaLibraryService() {
             StationRepo.recent.collect { recent ->
                 session.notifyChildrenChanged(Library.RECENT, recent.size, null)
                 session.notifyChildrenChanged(Library.FAVORITES, StationRepo.favorites.value.size + recent.size, null)
+            }
+        }
+        scope.launch {
+            StationRepo.catalogUpdates.collect { (category, count) ->
+                session.notifyChildrenChanged(category, count, null)
             }
         }
         scope.launch {
@@ -209,7 +240,6 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
-        startPodcastProgressLoop()
     }
 
     private fun buildExoPlayer(profile: BufferProfile): ExoPlayer {
@@ -218,29 +248,62 @@ class PlaybackService : MediaLibraryService() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
-            .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
-                override fun getMinimumLoadableRetryCount(dataType: Int) = Int.MAX_VALUE
+        val dataSourceFactory = DefaultDataSource.Factory(this, http)
+        val errorPolicy = object : DefaultLoadErrorHandlingPolicy() {
+            override fun getMinimumLoadableRetryCount(dataType: Int) = Int.MAX_VALUE
 
-                override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                    val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-                    if (code != null && code in 400..499) return C.TIME_UNSET
-                    if (loadErrorInfo.errorCount > MAX_LOADER_ERRORS) return C.TIME_UNSET
-                    return super.getRetryDelayMsFor(loadErrorInfo)
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                if (code != null && code in 400..499) return C.TIME_UNSET
+                if (loadErrorInfo.errorCount > MAX_LOADER_ERRORS) return C.TIME_UNSET
+                return super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+        val defaultSources = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(errorPolicy)
+        val progressiveFallback = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(errorPolicy)
+
+        // Guard against unsupported container/manifest content types (e.g. SmoothStreaming .ism/Manifest
+        // or malformed stream URLs in Radio Browser) so createMediaSource never throws on the main thread.
+        val safeSources = object : MediaSource.Factory {
+            override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
+                defaultSources.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                progressiveFallback.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                return this
+            }
+
+            override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
+                defaultSources.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                progressiveFallback.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                return this
+            }
+
+            override fun getSupportedTypes(): IntArray = defaultSources.supportedTypes
+
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+                try {
+                    defaultSources.createMediaSource(mediaItem)
+                } catch (_: Throwable) {
+                    progressiveFallback.createMediaSource(mediaItem.buildUpon().setMimeType(null).build())
                 }
-            })
+        }
 
         val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
                 profile.minBufferMs,
                 profile.maxBufferMs,
                 profile.playbackBufferMs,
                 profile.rebufferMs,
             )
+            .setTargetBufferBytes(profile.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
             .build()
 
         return ExoPlayer.Builder(this)
-            .setMediaSourceFactory(sources)
+            .setMediaSourceFactory(safeSources)
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -255,7 +318,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        if (action != null) {
+            handleWidgetCommand(action, intent.getStringExtra(EXTRA_STATION_UUID))
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun handleWidgetCommand(action: String, stationUuid: String? = null): Boolean {
+        when (action) {
             ACTION_WIDGET_TOGGLE -> {
                 if (player.playWhenReady) {
                     player.pause()
@@ -271,6 +342,7 @@ class PlaybackService : MediaLibraryService() {
                         }
                     }
                 }
+                return true
             }
             ACTION_WIDGET_NEXT -> {
                 if (isCurrentPodcast()) {
@@ -280,6 +352,7 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     cycleFavoriteFromWidget(+1)
                 }
+                return true
             }
             ACTION_WIDGET_PREV -> {
                 if (isCurrentPodcast()) {
@@ -289,21 +362,22 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     cycleFavoriteFromWidget(-1)
                 }
+                return true
             }
             ACTION_WIDGET_PLAY_STATION -> {
-                val uuid = intent.getStringExtra(EXTRA_STATION_UUID)
-                if (!uuid.isNullOrBlank()) {
+                if (!stationUuid.isNullOrBlank()) {
                     scope.launch {
-                        runCatching { expand(Library.FAVORITES, uuid) }.getOrNull()?.let { res ->
+                        runCatching { expand(Library.FAVORITES, stationUuid) }.getOrNull()?.let { res ->
                             player.setMediaItems(res.mediaItems, res.startIndex, res.startPositionMs)
                             player.prepare()
                             player.play()
                         }
                     }
                 }
+                return true
             }
         }
-        return super.onStartCommand(intent, flags, startId)
+        return false
     }
 
     private fun cycleFavoriteFromWidget(delta: Int) {
@@ -312,7 +386,8 @@ class PlaybackService : MediaLibraryService() {
         val curUuid = currentStation()?.uuid
         val idx = favs.indexOfFirst { it.uuid == curUuid }
         val target = if (idx < 0) 0 else (idx + delta + favs.size) % favs.size
-        player.setMediaItems(favs.map { toStationMediaItem(it, Library.FAVORITES) }, target, C.TIME_UNSET)
+        val res = windowedQueue(favs, target, Library.FAVORITES)
+        player.setMediaItems(res.mediaItems, res.startIndex, res.startPositionMs)
         player.prepare()
         player.play()
     }
@@ -334,6 +409,7 @@ class PlaybackService : MediaLibraryService() {
         scope.cancel()
         session.release()
         player.release()
+        bitmapExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -365,14 +441,21 @@ class PlaybackService : MediaLibraryService() {
         saveCurrentPodcastProgress()
     }
 
-    private fun startPodcastProgressLoop() {
-        podcastProgressJob = scope.launch {
-            while (isActive) {
-                delay(5_000L)
-                if (player.playWhenReady && isCurrentPodcast()) {
-                    saveCurrentPodcastProgress()
+    private fun syncPodcastProgressLoop() {
+        val shouldRun = player.playWhenReady && isCurrentPodcast()
+        if (shouldRun) {
+            if (podcastProgressJob?.isActive == true) return
+            podcastProgressJob = scope.launch {
+                while (isActive && player.playWhenReady && isCurrentPodcast()) {
+                    delay(5_000L)
+                    if (player.playWhenReady && isCurrentPodcast()) {
+                        saveCurrentPodcastProgress()
+                    }
                 }
             }
+        } else {
+            podcastProgressJob?.cancel()
+            podcastProgressJob = null
         }
     }
 
@@ -497,13 +580,38 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private fun tryFlipStreamContainerFormat(errorCode: Int): Boolean {
+        val item = player.currentMediaItem ?: return false
+        val local = item.localConfiguration ?: return false
+        val uri = local.uri.toString()
+        if (uri.isBlank() || uri in retriedFlippedMimeUrls) return false
+
+        val isManifestError = errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+            errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+        val isContainerError = errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+        val nextMime = when {
+            isManifestError && local.mimeType == MimeTypes.APPLICATION_M3U8 -> null
+            isContainerError && local.mimeType == null && !uri.endsWith(".mp3", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+            else -> return false
+        }
+        retriedFlippedMimeUrls.add(uri)
+        val replacement = item.buildUpon().setMimeType(nextMime).build()
+        player.replaceMediaItem(player.currentMediaItemIndex, replacement)
+        player.prepare()
+        player.play()
+        return true
+    }
+
     private fun tryFallbackStreamVariant(): Boolean {
         val item = player.currentMediaItem ?: return false
         val parsed = Library.parse(item.mediaId) ?: return false
         val station = StationRepo.cached(parsed.second) ?: return false
         val currentUri = item.localConfiguration?.uri?.toString().orEmpty()
         if (currentUri.isNotBlank()) triedVariantUrls.add(currentUri)
-        val nextVariant = station.allStreamVariants().firstOrNull { it.url !in triedVariantUrls } ?: return false
+        val nextVariant = station.orderedFallbackVariants(AppSettingsStore.current.streamQuality, isOnWifi())
+            .firstOrNull { it.url !in triedVariantUrls } ?: return false
         triedVariantUrls.add(nextVariant.url)
         val replacement = station.toMediaItem(
             category = parsed.first,
@@ -525,6 +633,7 @@ class PlaybackService : MediaLibraryService() {
                 handler.removeCallbacks(retry)
                 saveCurrentPodcastProgress()
             }
+            syncPodcastProgressLoop()
             onInterruptionChanged()
             updateWidget()
         }
@@ -556,8 +665,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlayerError(error: PlaybackException) {
             handler.removeCallbacks(retry)
             if (!player.playWhenReady) return
-            if (!isCurrentPodcast() && tryFallbackStreamVariant()) {
-                return
+            if (!isCurrentPodcast()) {
+                if (tryFlipStreamContainerFormat(error.errorCode)) return
+                if (tryFallbackStreamVariant()) return
             }
             if (error.errorCode in UNRECOVERABLE_ERRORS || retries >= MAX_RETRIES) {
                 player.pause()
@@ -578,6 +688,7 @@ class PlaybackService : MediaLibraryService() {
             lastMediaId = id
             retries = 0
             triedVariantUrls.clear()
+            retriedFlippedMimeUrls.clear()
             handler.removeCallbacks(retry)
 
             if (Library.isPodcastEpisode(id)) {
@@ -587,6 +698,7 @@ class PlaybackService : MediaLibraryService() {
                 val ep = epId?.let { PodcastRepo.cachedEpisode(it) }
                 pendingPodcastSeekMs = ep?.positionMs?.takeIf { it > 2_000L && !ep.completed } ?: C.TIME_UNSET
                 if (id != null) StationRepo.onPlayedMediaId(id)
+                syncPodcastProgressLoop()
                 updateCustomLayout()
                 updateWidget(refreshFavoritesGrid = true)
                 return
@@ -594,6 +706,7 @@ class PlaybackService : MediaLibraryService() {
 
             // Radio mode
             pendingPodcastSeekMs = C.TIME_UNSET
+            syncPodcastProgressLoop()
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.setPlaybackSpeed(1.0f)
             handler.post(retry)
@@ -647,7 +760,7 @@ class PlaybackService : MediaLibraryService() {
         updateWidget()
     }
 
-    // ==================== ANDROID AUTO v1.1 BROWSE TREE ====================
+    // ==================== ANDROID AUTO HD BROWSE TREE ====================
 
     private fun folder(
         id: String,
@@ -683,7 +796,7 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Exactly 4 top-level tabs with crisp vector icons (zero Android Auto "More" overflow!):
      * 1. Favoritos (grid of logos + grouped Recently Played below)
-     * 2. Explorar (grouped Category Grid: Countries [Spain, Brazil, US/UK] + World Genres [Rock, Classic Rock, Indie...])
+     * 2. Explorar (full-bleed HD Grid: Countries + World Genres)
      * 3. Podcasts (grouped Continue Listening with progress + Offline + Followed Shows)
      * 4. Recentes (quick grid of recent stations)
      */
@@ -700,7 +813,7 @@ class PlaybackService : MediaLibraryService() {
                 id = Library.EXPLORE,
                 title = if (lang == AppLanguage.EN) "Explore" else "Explorar",
                 artworkUri = ArtworkProvider.resourceUri(this, R.drawable.ic_aa_explore),
-                browsableStyle = STYLE_CATEGORY_GRID,
+                browsableStyle = STYLE_GRID,
                 playableStyle = STYLE_GRID,
             ),
             folder(
@@ -720,57 +833,80 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private data class CarCountryTile(
+        val code: String,
+        val titlePt: String,
+        val titleEn: String,
+        val subtitle: String,
+        val colorStart: Int,
+        val colorEnd: Int,
+    )
+
     private fun exploreItems(): List<MediaItem> {
         val lang = AppSettingsStore.current.language
         val countriesGroup = if (lang == AppLanguage.EN) "By Country" else "Por País"
         val genresGroup = if (lang == AppLanguage.EN) "World Genres" else "Gêneros Mundiais"
 
-        val countries = listOf(
-            folder(
-                id = Library.regionCategory("ES"),
-                title = if (lang == AppLanguage.EN) "Spain" else "Espanha",
-                subtitle = "Rock FM, LOS40, Cadena SER…",
-                artworkUri = ArtworkProvider.categoryUri("🇪🇸", if (lang == AppLanguage.EN) "SPAIN" else "ESPANHA", 0xFFC60B1E.toInt(), 0xFF7F1D1D.toInt()),
-                groupTitle = countriesGroup,
-                playableStyle = STYLE_GRID,
-            ),
-            folder(
-                id = Library.regionCategory("BR"),
-                title = if (lang == AppLanguage.EN) "Brazil" else "Brasil",
-                subtitle = "89 FM, Kiss FM, Antena 1…",
-                artworkUri = ArtworkProvider.categoryUri("🇧🇷", if (lang == AppLanguage.EN) "BRAZIL" else "BRASIL", 0xFF009C3B.toInt(), 0xFF064E3B.toInt()),
-                groupTitle = countriesGroup,
-                playableStyle = STYLE_GRID,
-            ),
-            folder(
-                id = Library.regionCategory("US", "GB"),
-                title = if (lang == AppLanguage.EN) "USA & UK" else "EUA & Reino Unido",
-                subtitle = "KEXP, BBC 6, Radio Paradise…",
-                artworkUri = ArtworkProvider.categoryUri("🇺🇸", "USA · UK", 0xFF1D4ED8.toInt(), 0xFF1E3A8A.toInt()),
-                groupTitle = countriesGroup,
-                playableStyle = STYLE_GRID,
-            ),
+        val presets = listOf(
+            CarCountryTile("ES", "Espanha", "Spain", "Rock FM, LOS40, Cadena SER…", 0xFFC60B1E.toInt(), 0xFF7F1D1D.toInt()),
+            CarCountryTile("BR", "Brasil", "Brazil", "89 FM, Kiss FM, Antena 1…", 0xFF009C3B.toInt(), 0xFF064E3B.toInt()),
+            CarCountryTile("US", "Estados Unidos", "United States", "KEXP, KCRW, Radio Paradise…", 0xFF1D4ED8.toInt(), 0xFF1E3A8A.toInt()),
+            CarCountryTile("GB", "Reino Unido", "United Kingdom", "BBC Radio 1/2/6, Classic FM…", 0xFF0F766E.toInt(), 0xFF134E4A.toInt()),
+            CarCountryTile("PT", "Portugal", "Portugal", "Antena 1, Comercial, RFM…", 0xFFB91C1C.toInt(), 0xFF14532D.toInt()),
+            CarCountryTile("FR", "França", "France", "FIP, France Inter, Nova…", 0xFF2563EB.toInt(), 0xFF1E1B4B.toInt()),
+            CarCountryTile("DE", "Alemanha", "Germany", "RADIO BOB!, Deutschlandfunk…", 0xFFB45309.toInt(), 0xFF451A03.toInt()),
+            CarCountryTile("IT", "Itália", "Italy", "Virgin Radio, Rai Radio…", 0xFF15803D.toInt(), 0xFF052E16.toInt()),
         )
 
+        val activeCode = StationRepo.region.uppercase()
+        val orderedPresets = buildList {
+            val activePreset = presets.firstOrNull { it.code == activeCode }
+            if (activePreset != null) {
+                add(activePreset)
+                addAll(presets.filterNot { it.code == activeCode })
+            } else if (activeCode.length == 2) {
+                val displayLocale = if (lang == AppLanguage.EN) java.util.Locale.ENGLISH else java.util.Locale.forLanguageTag("pt-BR")
+                val displayName = java.util.Locale.Builder().setRegion(activeCode).build()
+                    .getDisplayCountry(displayLocale)
+                    .ifBlank { activeCode }
+                add(CarCountryTile(activeCode, displayName, displayName, "", 0xFF0284C7.toInt(), 0xFF0C4A6E.toInt()))
+                addAll(presets)
+            } else {
+                addAll(presets)
+            }
+        }
+
+        val countries = orderedPresets.map { c ->
+            val title = if (lang == AppLanguage.EN) c.titleEn else c.titlePt
+            folder(
+                id = Library.regionCategory(c.code),
+                title = title,
+                subtitle = c.subtitle.takeIf { it.isNotBlank() },
+                artworkUri = ArtworkProvider.categoryUri(c.code, title.uppercase(), c.colorStart, c.colorEnd),
+                groupTitle = countriesGroup,
+                playableStyle = STYLE_GRID,
+            )
+        }
+
         val genreBadges = mapOf(
-            "rock" to "🎸",
-            "classic_rock" to "⚡",
-            "indie" to "✦",
-            "pop" to "★",
-            "jazz" to "♪",
-            "electronic" to "◈",
-            "mpb" to "☀",
+            "rock" to "ROCK",
+            "classic_rock" to "70s",
+            "indie" to "INDIE",
+            "pop" to "POP",
+            "jazz" to "JAZZ",
+            "electronic" to "EDM",
+            "mpb" to "MPB",
             "80s" to "80s",
-            "chill" to "☁",
-            "classical" to "𝄞",
-            "news" to "🎙",
+            "chill" to "CHILL",
+            "classical" to "CLAS",
+            "news" to "NEWS",
         )
         val genres = Library.GENRES.map { g ->
             folder(
                 id = Library.genreCategory(g.id),
                 title = g.label(lang),
                 artworkUri = ArtworkProvider.categoryUri(
-                    badge = genreBadges[g.id] ?: "♪",
+                    badge = genreBadges[g.id] ?: g.id.take(4).uppercase(),
                     title = g.label(lang).uppercase(),
                     colorStart = g.colorStart.toInt(),
                     colorEnd = g.colorEnd.toInt(),
@@ -834,10 +970,25 @@ class PlaybackService : MediaLibraryService() {
     private fun toStationMediaItem(station: Station, category: String, groupTitle: String? = null): MediaItem =
         station.toMediaItem(category, AppSettingsStore.current.streamQuality, isOnWifi(), groupTitle = groupTitle)
 
+    private fun windowedQueue(stations: List<Station>, selectedIndex: Int, category: String): MediaItemsWithStartPosition {
+        val playable = stations.filter { it.streamUrl.isNotBlank() }
+        if (playable.isEmpty()) throw IllegalStateException("Nothing to play")
+        val targetUuid = stations.getOrNull(selectedIndex)?.uuid
+        val idx = playable.indexOfFirst { it.uuid == targetUuid }.coerceAtLeast(0)
+        if (playable.size <= MAX_QUEUE_ITEMS) {
+            return MediaItemsWithStartPosition(playable.map { toStationMediaItem(it, category) }, idx, C.TIME_UNSET)
+        }
+        val half = MAX_QUEUE_ITEMS / 2
+        val maxStart = (playable.size - MAX_QUEUE_ITEMS).coerceAtLeast(0)
+        val start = (idx - half).coerceIn(0, maxStart)
+        val slice = playable.subList(start, minOf(playable.size, start + MAX_QUEUE_ITEMS))
+        return MediaItemsWithStartPosition(slice.map { toStationMediaItem(it, category) }, idx - start, C.TIME_UNSET)
+    }
+
     private suspend fun expand(category: String, uuid: String): MediaItemsWithStartPosition {
         val list = runCatching { StationRepo.list(category) }.getOrDefault(emptyList())
         val index = list.indexOfFirst { it.uuid == uuid }
-        if (index >= 0) return MediaItemsWithStartPosition(list.map { toStationMediaItem(it, category) }, index, C.TIME_UNSET)
+        if (index >= 0) return windowedQueue(list, index, category)
         val station = StationRepo.find(uuid) ?: throw IllegalStateException("Unknown station $uuid")
         return MediaItemsWithStartPosition(listOf(toStationMediaItem(station, category)), 0, C.TIME_UNSET)
     }
@@ -862,12 +1013,12 @@ class PlaybackService : MediaLibraryService() {
         }
         val favorites = StationRepo.favorites.value
         if (favorites.isNotEmpty()) {
-            return MediaItemsWithStartPosition(favorites.map { toStationMediaItem(it, Library.FAVORITES) }, 0, C.TIME_UNSET)
+            return windowedQueue(favorites, 0, Library.FAVORITES)
         }
         val category = Library.regionCategory(StationRepo.region)
         val stations = StationRepo.list(category)
         if (stations.isEmpty()) throw IllegalStateException("Nothing to play")
-        return MediaItemsWithStartPosition(stations.map { toStationMediaItem(it, category) }, 0, C.TIME_UNSET)
+        return windowedQueue(stations, 0, category)
     }
 
     private suspend fun playFromSearch(query: String): MediaItemsWithStartPosition {
@@ -876,7 +1027,7 @@ class PlaybackService : MediaLibraryService() {
         if (favoriteMatch != null) return expand(Library.FAVORITES, favoriteMatch.uuid)
         val results = StationRepo.search(query)
         if (results.isEmpty()) throw IllegalStateException("No station for $query")
-        return MediaItemsWithStartPosition(results.map { toStationMediaItem(it, Library.SEARCH) }, 0, C.TIME_UNSET)
+        return windowedQueue(results, 0, Library.SEARCH)
     }
 
     private suspend fun resolveOne(item: MediaItem): MediaItem? {
@@ -900,6 +1051,10 @@ class PlaybackService : MediaLibraryService() {
                 .add(CMD_SET_SLEEP_TIMER)
                 .add(CMD_SET_SPEED)
                 .add(CMD_APPLY_AUDIO_FX)
+                .add(CMD_WIDGET_TOGGLE)
+                .add(CMD_WIDGET_NEXT)
+                .add(CMD_WIDGET_PREV)
+                .add(CMD_WIDGET_PLAY_STATION)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -912,7 +1067,11 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            when (customCommand.customAction) {
+            val action = customCommand.customAction
+            if (handleWidgetCommand(action, args.getString(EXTRA_STATION_UUID))) {
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            when (action) {
                 ACTION_TOGGLE_FAVORITE -> {
                     currentStation()?.let(StationRepo::toggleFavorite)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -975,7 +1134,7 @@ class PlaybackService : MediaLibraryService() {
             val extras = Bundle().apply {
                 putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
                 putBoolean(KEY_STYLE_SUPPORTED, true)
-                putInt(KEY_STYLE_BROWSABLE, STYLE_CATEGORY_GRID)
+                putInt(KEY_STYLE_BROWSABLE, STYLE_GRID)
                 putInt(KEY_STYLE_PLAYABLE, STYLE_GRID)
             }
             val root = if (params?.isRecent == true) folder(Library.RECENT, getString(R.string.folder_recent)) else rootItem()

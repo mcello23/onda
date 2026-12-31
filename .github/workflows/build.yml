@@ -87,25 +87,70 @@ jobs:
             exit 1
           fi
 
-      - name: Build release APK and AAB
+      - name: Compute release version metadata
+        id: ver
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+            IS_RELEASE="true"
+          else
+            BASE_VER="$(sed -n 's/^val baseVersionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n1)"
+            if [[ -z "${BASE_VER}" ]]; then
+              BASE_VER="1.2.3"
+            fi
+            VERSION_NAME="${BASE_VER}"
+            RELEASE_TAG="v${BASE_VER}-b${VERSION_CODE}"
+            if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+              IS_RELEASE="true"
+            else
+              IS_RELEASE="false"
+            fi
+          fi
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "is_release=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build GitHub Release APK (with in-app self-updater)
         env:
+          ONDA_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          ONDA_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
           SIGNING_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --stacktrace
+          ./gradlew assembleRelease --stacktrace
+          mkdir -p dist
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/raw-release.apk
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk dist/raw-release.apk
+          fi
+
+      - name: Build Google Play AAB (Play-policy clean, no self-installer permissions)
+        env:
+          ONDA_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
+          ONDA_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          SIGNING_STORE_FILE: ${{ steps.signing.outputs.store_file }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease -PplayStoreBuild=true --stacktrace
 
       - name: Verify and prepare APK and AAB outputs
         id: apk
         run: |
-          mkdir -p dist
+          RAW_APK="dist/raw-release.apk"
+          RAW_AAB="app/build/outputs/bundle/release/app-release.aab"
+          test -f "${RAW_APK}"
+          test -f "${RAW_AAB}"
+
           if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
-            RAW_APK="app/build/outputs/apk/release/app-release.apk"
-            RAW_AAB="app/build/outputs/bundle/release/app-release.aab"
-            test -f "${RAW_APK}"
-            test -f "${RAW_AAB}"
             APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1)"
             if [[ -n "${APKSIGNER}" ]]; then
               "${APKSIGNER}" verify --print-certs "${RAW_APK}"
@@ -115,28 +160,20 @@ jobs:
             jarsigner -verify "${RAW_AAB}"
             SUFFIX=""
           else
-            RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-            RAW_AAB="app/build/outputs/bundle/release/app-release.aab"
-            test -f "${RAW_APK}"
-            test -f "${RAW_AAB}"
             SUFFIX="-unsigned"
           fi
 
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            BASE_NAME="onda-${GITHUB_REF_NAME}${SUFFIX}"
+          RELEASE_TAG="${{ steps.ver.outputs.release_tag }}"
+          VERSION_CODE="${{ steps.ver.outputs.version_code }}"
+          if [[ "${RELEASE_TAG}" == *-b${VERSION_CODE} ]]; then
+            BASE_NAME="onda-${RELEASE_TAG}${SUFFIX}"
           else
-            VERSION_NAME="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n1)"
-            SHORT_SHA="${GITHUB_SHA::7}"
-            if [[ -n "${VERSION_NAME}" ]]; then
-              BASE_NAME="onda-v${VERSION_NAME}-${SHORT_SHA}${SUFFIX}"
-            else
-              BASE_NAME="onda-${SHORT_SHA}${SUFFIX}"
-            fi
+            BASE_NAME="onda-${RELEASE_TAG}-b${VERSION_CODE}${SUFFIX}"
           fi
 
           APK_NAME="${BASE_NAME}.apk"
           AAB_NAME="${BASE_NAME}.aab"
-          cp "${RAW_APK}" "dist/${APK_NAME}"
+          mv "${RAW_APK}" "dist/${APK_NAME}"
           cp "${RAW_AAB}" "dist/${AAB_NAME}"
           echo "name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "path=dist/${APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -171,16 +208,26 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
+        if: steps.ver.outputs.is_release == 'true' && steps.signing.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${{ steps.ver.outputs.release_tag }}"
+          VERSION_CODE="${{ steps.ver.outputs.version_code }}"
           APK_PATH="${{ steps.apk.outputs.path }}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_PATH}" --clobber
           else
             gh release create "${TAG}" "${APK_PATH}" \
+              --target "${GITHUB_SHA}" \
               --title "Onda ${TAG}" \
-              --generate-notes
+              --notes "[build:${VERSION_CODE}]" \
+              --generate-notes \
+              --latest
           fi
+
+          # Prune older auto-generated main-branch (-b*) releases beyond the latest 10
+          AUTO_TAGS="$(gh release list --limit 40 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-b[0-9]+$' | tail -n +11 || true)"
+          for OLD_TAG in ${AUTO_TAGS}; do
+            gh release delete "${OLD_TAG}" --cleanup-tag --yes || true
+          done

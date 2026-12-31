@@ -73,29 +73,64 @@ class StationTest {
     @Test
     fun preferredVariantRespectsQualityAndNetwork() {
         val lowAac = StreamVariant("https://cdn.example.com/low.aac", codec = "AAC+", bitrate = 64)
-        val midMp3 = StreamVariant("https://cdn.example.com/mid.mp3", codec = "MP3", bitrate = 128)
+        val carHdAac = StreamVariant("https://cdn.example.com/car-hd.aac", codec = "AAC", bitrate = 160)
         val highHls = StreamVariant("https://cdn.example.com/high.m3u8", codec = "AAC", bitrate = 320, hls = 1)
-        val invalid = StreamVariant("rtsp://ignored.example.com/live", codec = "MP3", bitrate = 999)
+        val invalidProtocol = StreamVariant("rtsp://ignored.example.com/live", codec = "MP3", bitrate = 999)
+        val invalidPlaylist = StreamVariant("https://cdn.example.com/listen.pls", codec = "MP3", bitrate = 128)
 
         val station = Station(
             uuid = "onda-test-1",
             name = "Multi Variant FM",
-            urlResolved = midMp3.url,
-            codec = midMp3.codec,
-            bitrate = midMp3.bitrate,
-            variants = listOf(lowAac, midMp3, highHls, invalid),
+            urlResolved = lowAac.url,
+            codec = lowAac.codec,
+            bitrate = lowAac.bitrate,
+            variants = listOf(lowAac, carHdAac, highHls, invalidProtocol, invalidPlaylist),
         )
 
-        // Filters invalid protocols and deduplicates URLs
+        // Filters invalid protocols/legacy playlists and deduplicates URLs
         assertEquals(3, station.allStreamVariants().size)
 
-        // Data Saver or Auto on cellular picks efficient low AAC+
+        // Data Saver picks compact low-bitrate AAC+
         assertEquals(lowAac.url, station.preferredVariant(StreamQuality.DATA_SAVER, onWifi = true).url)
-        assertEquals(lowAac.url, station.preferredVariant(StreamQuality.AUTO, onWifi = false).url)
+        assertEquals(lowAac.url, station.preferredVariant(StreamQuality.DATA_SAVER, onWifi = false).url)
 
-        // Auto on Wi-Fi or High (even on cellular) picks best quality
+        // Auto on cellular (car 4G/5G) avoids 64k and picks crisp HD audio (128k-320k)
+        val autoCellular = station.preferredVariant(StreamQuality.AUTO, onWifi = false)
+        assertTrue("Expected HD >=128k on Auto cellular, got ${autoCellular.bitrate}", autoCellular.bitrate >= 128)
+        assertEquals(carHdAac.url, autoCellular.url)
+
+        // Auto on Wi-Fi or High (even on cellular) picks maximum HD quality
         assertEquals(highHls.url, station.preferredVariant(StreamQuality.AUTO, onWifi = true).url)
         assertEquals(highHls.url, station.preferredVariant(StreamQuality.HIGH, onWifi = false).url)
+
+        // When only 64k and 320k exist, Auto on cellular still chooses 320k HD over 64k
+        val twoTierStation = station.copy(variants = listOf(lowAac, highHls))
+        assertEquals(highHls.url, twoTierStation.preferredVariant(StreamQuality.AUTO, onWifi = false).url)
+    }
+
+    @Test
+    fun normalizeStreamUrlFiltersLegacyPlaylistsFixesRevmaAndDetectsDash() {
+        assertEquals("", Station.normalizeStreamUrl("https://example.com/listen.pls"))
+        assertEquals("", Station.normalizeStreamUrl("http://example.com/stream.m3u?sid=1"))
+        assertEquals("", Station.normalizeStreamUrl("https://example.com/bad url/stream.mp3"))
+        assertEquals(
+            "https://stream.rcs.revma.com/bn68enmp81uvv",
+            Station.normalizeStreamUrl("https://stream.rcs.revma.com/bn68enmp81uvv.xspf"),
+        )
+        assertEquals(
+            "https://example.com/live/master.m3u8?token=abc",
+            Station.normalizeStreamUrl("https://example.com/live/master.m3u8?token=abc"),
+        )
+
+        val dashStation = Station(
+            uuid = "onda-dash-1",
+            name = "DASH HD Radio",
+            urlResolved = "https://cdn.example.com/live/manifest.mpd",
+            codec = "AAC",
+            bitrate = 320,
+        )
+        val dashItem = dashStation.toMediaItem(Library.EXPLORE, StreamQuality.HIGH, onWifi = true)
+        assertEquals(MimeTypes.APPLICATION_MPD, dashItem.localConfiguration?.mimeType)
     }
 
     @Test

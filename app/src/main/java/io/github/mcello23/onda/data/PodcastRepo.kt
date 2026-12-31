@@ -79,11 +79,16 @@ object PodcastRepo {
 
     suspend fun featured(country: String): List<PodcastShow> = PodcastApi.featured(country)
 
+    private const val MAX_FEED_CACHE = 6
+    private const val MAX_EPISODE_CACHE = 200
+
     suspend fun episodesFor(show: PodcastShow, forceRefresh: Boolean = false): List<PodcastEpisode> {
         if (!forceRefresh) {
             feedCache[show.id]?.let { cached -> return cached.map { mergeSavedState(it) } }
         }
         val fetched = PodcastApi.fetchEpisodes(show).map { mergeSavedState(it) }
+        if (feedCache.size >= MAX_FEED_CACHE) feedCache.clear()
+        if (episodeCache.size + fetched.size > MAX_EPISODE_CACHE) pruneEpisodeCache()
         fetched.forEach { episodeCache[it.id] = it }
         feedCache[show.id] = fetched
         return fetched
@@ -92,7 +97,19 @@ object PodcastRepo {
     fun cachedEpisode(id: String): PodcastEpisode? = episodeCache[id]
 
     fun rememberEpisode(ep: PodcastEpisode) {
+        if (episodeCache.size >= MAX_EPISODE_CACHE) pruneEpisodeCache()
         episodeCache[ep.id] = mergeSavedState(ep)
+    }
+
+    fun trimMemory() {
+        feedCache.clear()
+        pruneEpisodeCache()
+    }
+
+    private fun pruneEpisodeCache() {
+        val saved = _savedEpisodes.value
+        episodeCache.clear()
+        saved.forEach { episodeCache[it.id] = it }
     }
 
     fun continueListening(): List<PodcastEpisode> =

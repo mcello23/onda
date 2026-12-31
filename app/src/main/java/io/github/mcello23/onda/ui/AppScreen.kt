@@ -5,13 +5,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
@@ -20,13 +23,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -37,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,15 +61,22 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.mcello23.onda.BuildConfig
 import io.github.mcello23.onda.data.AppLanguage
+import io.github.mcello23.onda.data.UpdateState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AppScreen(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val lang = settings.language
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
@@ -103,6 +117,27 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
     val favoriteIds = favorites.map { it.uuid }.toSet()
     val continuePodcasts = savedEpisodes.filter { (it.positionMs > 2_000L && !it.completed) || it.isDownloaded }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val bannerInfo = when (val u = updateState) {
+        is UpdateState.Available -> u.info
+        is UpdateState.Downloading -> u.info
+        is UpdateState.ReadyToInstall -> u.info
+        is UpdateState.Installing -> u.info
+        else -> null
+    }
+    val showUpdateBanner = BuildConfig.SELF_UPDATE_ENABLED &&
+        bannerInfo != null &&
+        bannerInfo.tagName != settings.dismissedUpdateTag
+
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         bottomBar = {
@@ -137,107 +172,121 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
             }
         }
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            when (tab) {
-                0 -> HomeTab(
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (showUpdateBanner) {
+                UpdateBanner(
+                    state = updateState,
                     lang = lang,
-                    favorites = favorites,
-                    favoritesCollapsed = settings.homeFavoritesCollapsed,
-                    recent = recent,
-                    continuePodcasts = continuePodcasts,
-                    regions = vm.regions,
-                    homeCountry = homeCountry,
-                    homeCountryLabel = vm.countryLabel(homeCountry),
-                    homeStations = homeStations,
-                    worldRockStations = worldRockStations,
-                    songHistory = songHistory,
-                    now = now,
-                    favoriteIds = favoriteIds,
-                    onSelectCountry = vm::setHomeCountry,
-                    onOpenCountryPicker = { showCountryPicker = true },
-                    onPlayStation = vm::play,
-                    onPlayPodcast = vm::playPodcast,
-                    onToggleFavorite = vm::toggleFavorite,
-                    onToggleFavoritesCollapsed = {
-                        vm.setHomeFavoritesCollapsed(!settings.homeFavoritesCollapsed)
-                    },
-                    onOpenFavoritesTab = { tab = 1 },
-                    onOpenExploreCountry = {
-                        vm.selectGenre(null)
-                        tab = 2
-                    },
-                    onOpenWorldRock = {
-                        vm.selectGenre("rock")
-                        tab = 2
-                    },
-                    onOpenHistory = { showHistory = true },
-                    onOpenAddCustom = { showAddCustom = true },
+                    onInstall = vm::installUpdate,
+                    onDismiss = { bannerInfo?.let { vm.dismissUpdateBanner(it.tagName) } },
                 )
-                1 -> FavoritesTab(
-                    lang = lang,
-                    favorites = favorites,
-                    now = now,
-                    onPlayStation = vm::play,
-                    onToggleFavorite = vm::toggleFavorite,
-                    onMoveFavorite = vm::moveFavorite,
-                    onOpenAddCustom = { showAddCustom = true },
-                    onOpenExplore = { tab = 2 },
-                )
-                2 -> ExploreTab(
-                    lang = lang,
-                    query = query,
-                    countryCode = exploreCountry,
-                    countryLabel = vm.countryLabel(exploreCountry),
-                    selectedGenreId = selectedGenreId,
-                    genres = vm.genres,
-                    results = results,
-                    now = now,
-                    favoriteIds = favoriteIds,
-                    onQuery = vm::setQuery,
-                    onOpenCountryPicker = { showCountryPicker = true },
-                    onSelectGenre = vm::selectGenre,
-                    onRetry = vm::retryExplore,
-                    onPlay = vm::play,
-                    onFavorite = vm::toggleFavorite,
-                )
-                3 -> PodcastsTab(
-                    lang = lang,
-                    query = podcastQuery,
-                    loading = podcastLoading,
-                    featured = featuredPodcasts,
-                    searchResults = podcastSearchResults,
-                    subscriptions = subscriptions,
-                    savedEpisodes = savedEpisodes,
-                    downloadProgress = downloadProgress,
-                    now = now,
-                    selectedShow = selectedShow,
-                    showEpisodes = showEpisodes,
-                    episodesLoading = episodesLoading,
-                    onQuery = vm::setPodcastQuery,
-                    onOpenShow = vm::openPodcastShow,
-                    onCloseShow = vm::closePodcastShow,
-                    onToggleSubscribe = vm::toggleSubscription,
-                    onPlayEpisode = vm::playPodcast,
-                    onDownloadEpisode = vm::downloadEpisode,
-                    onCancelDownload = vm::cancelDownload,
-                    onDeleteDownload = vm::deleteDownload,
-                )
-                4 -> SettingsTab(
-                    settings = settings,
-                    countryLabel = vm.countryLabel(settings.defaultCountry),
-                    onThemeMode = vm::setThemeMode,
-                    onDynamicColor = vm::setDynamicColor,
-                    onSeedColor = vm::setSeedColor,
-                    onLanguage = vm::setLanguage,
-                    onStreamQuality = vm::setStreamQuality,
-                    onBufferProfile = vm::setBufferProfile,
-                    onNormalizeVolume = vm::setNormalizeVolume,
-                    onOpenEqualizer = { showEqualizer = true },
-                    onOpenCountryPicker = { showCountryPicker = true },
-                    onOpenAddCustom = { showAddCustom = true },
-                    onExportJson = vm::exportBackupJson,
-                    onImportJson = vm::importBackupJson,
-                )
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    0 -> HomeTab(
+                        lang = lang,
+                        favorites = favorites,
+                        favoritesCollapsed = settings.homeFavoritesCollapsed,
+                        recent = recent,
+                        continuePodcasts = continuePodcasts,
+                        regions = vm.regions,
+                        homeCountry = homeCountry,
+                        homeCountryLabel = vm.countryLabel(homeCountry),
+                        homeStations = homeStations,
+                        worldRockStations = worldRockStations,
+                        songHistory = songHistory,
+                        now = now,
+                        favoriteIds = favoriteIds,
+                        onSelectCountry = vm::setHomeCountry,
+                        onOpenCountryPicker = { showCountryPicker = true },
+                        onPlayStation = vm::play,
+                        onPlayPodcast = vm::playPodcast,
+                        onToggleFavorite = vm::toggleFavorite,
+                        onToggleFavoritesCollapsed = {
+                            vm.setHomeFavoritesCollapsed(!settings.homeFavoritesCollapsed)
+                        },
+                        onOpenFavoritesTab = { tab = 1 },
+                        onOpenExploreCountry = {
+                            vm.selectGenre(null)
+                            tab = 2
+                        },
+                        onOpenWorldRock = {
+                            vm.selectGenre("rock")
+                            tab = 2
+                        },
+                        onOpenHistory = { showHistory = true },
+                        onOpenAddCustom = { showAddCustom = true },
+                    )
+                    1 -> FavoritesTab(
+                        lang = lang,
+                        favorites = favorites,
+                        now = now,
+                        onPlayStation = vm::play,
+                        onToggleFavorite = vm::toggleFavorite,
+                        onMoveFavorite = vm::moveFavorite,
+                        onOpenAddCustom = { showAddCustom = true },
+                        onOpenExplore = { tab = 2 },
+                    )
+                    2 -> ExploreTab(
+                        lang = lang,
+                        query = query,
+                        countryCode = exploreCountry,
+                        countryLabel = vm.countryLabel(exploreCountry),
+                        selectedGenreId = selectedGenreId,
+                        genres = vm.genres,
+                        results = results,
+                        now = now,
+                        favoriteIds = favoriteIds,
+                        onQuery = vm::setQuery,
+                        onOpenCountryPicker = { showCountryPicker = true },
+                        onSelectGenre = vm::selectGenre,
+                        onRetry = vm::retryExplore,
+                        onPlay = vm::play,
+                        onFavorite = vm::toggleFavorite,
+                    )
+                    3 -> PodcastsTab(
+                        lang = lang,
+                        query = podcastQuery,
+                        loading = podcastLoading,
+                        featured = featuredPodcasts,
+                        searchResults = podcastSearchResults,
+                        subscriptions = subscriptions,
+                        savedEpisodes = savedEpisodes,
+                        downloadProgress = downloadProgress,
+                        now = now,
+                        selectedShow = selectedShow,
+                        showEpisodes = showEpisodes,
+                        episodesLoading = episodesLoading,
+                        onQuery = vm::setPodcastQuery,
+                        onOpenShow = vm::openPodcastShow,
+                        onCloseShow = vm::closePodcastShow,
+                        onToggleSubscribe = vm::toggleSubscription,
+                        onPlayEpisode = vm::playPodcast,
+                        onDownloadEpisode = vm::downloadEpisode,
+                        onCancelDownload = vm::cancelDownload,
+                        onDeleteDownload = vm::deleteDownload,
+                    )
+                    4 -> SettingsTab(
+                        settings = settings,
+                        updateState = updateState,
+                        countryLabel = vm.countryLabel(settings.defaultCountry),
+                        onThemeMode = vm::setThemeMode,
+                        onDynamicColor = vm::setDynamicColor,
+                        onSeedColor = vm::setSeedColor,
+                        onLanguage = vm::setLanguage,
+                        onStreamQuality = vm::setStreamQuality,
+                        onBufferProfile = vm::setBufferProfile,
+                        onNormalizeVolume = vm::setNormalizeVolume,
+                        onOpenEqualizer = { showEqualizer = true },
+                        onOpenCountryPicker = { showCountryPicker = true },
+                        onOpenAddCustom = { showAddCustom = true },
+                        onExportJson = vm::exportBackupJson,
+                        onImportJson = vm::importBackupJson,
+                        onAutoCheckUpdates = vm::setAutoCheckUpdates,
+                        onCheckForUpdates = vm::checkForUpdates,
+                        onInstallUpdate = vm::installUpdate,
+                    )
+                }
             }
         }
     }
@@ -418,3 +467,146 @@ private fun FloatingMiniPlayer(
         }
     }
 }
+
+@Composable
+private fun UpdateBanner(
+    state: UpdateState,
+    lang: AppLanguage,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val info = state.activeInfo ?: return
+    val isDownloading = state is UpdateState.Downloading
+    val isInstalling = state is UpdateState.Installing
+    val readyState = state as? UpdateState.ReadyToInstall
+
+    val title = when (state) {
+        is UpdateState.ReadyToInstall -> L(
+            lang,
+            "Atualização pronta · ${info.versionLabel}",
+            "Update ready · ${info.versionLabel}",
+        )
+        is UpdateState.Downloading -> {
+            val pct = (state.progress * 100).toInt().coerceIn(0, 100)
+            L(
+                lang,
+                "Baixando Onda ${info.versionLabel}… $pct%",
+                "Downloading Onda ${info.versionLabel}… $pct%",
+            )
+        }
+        is UpdateState.Installing -> L(
+            lang,
+            "Instalando Onda ${info.versionLabel}…",
+            "Installing Onda ${info.versionLabel}…",
+        )
+        else -> L(
+            lang,
+            "Nova versão disponível · ${info.versionLabel}",
+            "New version available · ${info.versionLabel}",
+        )
+    }
+
+    val subtitle = when {
+        readyState?.awaitingPermission == true -> L(
+            lang,
+            "Ative \"Permitir desta fonte\" para instalar",
+            "Enable \"Allow from this source\" to install",
+        )
+        readyState != null -> L(
+            lang,
+            "Toque em Instalar para atualizar agora",
+            "Tap Install to update right now",
+        )
+        else -> info.releaseNotes.lineSequence().firstOrNull { it.isNotBlank() }
+            ?.removePrefix("- ")
+            ?.removePrefix("* ")
+            ?.removePrefix("## ")
+            ?.trim()
+            .orEmpty()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("update_banner"),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (!isDownloading && !isInstalling) {
+                    Button(
+                        onClick = onInstall,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            if (readyState != null) L(lang, "Instalar", "Install")
+                            else L(lang, "Atualizar", "Update"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = L(lang, "Fechar aviso", "Dismiss"),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            if (state is UpdateState.Downloading) {
+                LinearProgressIndicator(
+                    progress = { state.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                )
+            } else if (isInstalling) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                )
+            }
+        }
+    }
+}
+

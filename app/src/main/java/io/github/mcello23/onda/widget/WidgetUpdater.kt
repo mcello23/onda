@@ -3,6 +3,7 @@ package io.github.mcello23.onda.widget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import io.github.mcello23.onda.R
 import io.github.mcello23.onda.playback.ArtworkProvider
@@ -15,6 +16,12 @@ object WidgetUpdater {
     private const val PREFS = "onda_widget"
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
+    private var cachedArtUri: String? = null
+
+    @Volatile
+    private var cachedArtBitmap: Bitmap? = null
+
     data class Snapshot(
         val title: String,
         val subtitle: String,
@@ -22,6 +29,11 @@ object WidgetUpdater {
         val currentStationUuid: String?,
         val artUri: String?,
     )
+
+    fun trimMemory() {
+        cachedArtUri = null
+        cachedArtBitmap = null
+    }
 
     fun readSnapshot(context: Context): Snapshot {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -34,6 +46,17 @@ object WidgetUpdater {
         )
     }
 
+    private fun activeWidgetIds(context: Context): Pair<IntArray, IntArray> {
+        val manager = AppWidgetManager.getInstance(context)
+        val favIds = runCatching {
+            manager.getAppWidgetIds(ComponentName(context, OndaWidgetProvider::class.java))
+        }.getOrDefault(IntArray(0))
+        val compactIds = runCatching {
+            manager.getAppWidgetIds(ComponentName(context, OndaCompactWidgetProvider::class.java))
+        }.getOrDefault(IntArray(0))
+        return favIds to compactIds
+    }
+
     fun updateAll(
         context: Context,
         title: String,
@@ -44,6 +67,9 @@ object WidgetUpdater {
         refreshFavoritesGrid: Boolean = false,
     ) {
         val app = context.applicationContext
+        val (favIds, compactIds) = activeWidgetIds(app)
+        if (favIds.isEmpty() && compactIds.isEmpty()) return
+
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("title", title)
             .putString("subtitle", subtitle)
@@ -52,7 +78,7 @@ object WidgetUpdater {
             .putString("artUri", artUri?.toString())
             .apply()
 
-        pushToLaunchers(app, refreshFavoritesGrid)
+        pushToLaunchers(app, refreshFavoritesGrid, favIds, compactIds)
     }
 
     fun notifyFavoritesChanged(context: Context) {
@@ -60,23 +86,38 @@ object WidgetUpdater {
         pushToLaunchers(app, refreshFavoritesGrid = true)
     }
 
-    fun pushToLaunchers(context: Context, refreshFavoritesGrid: Boolean = false) {
+    fun pushToLaunchers(
+        context: Context,
+        refreshFavoritesGrid: Boolean = false,
+        knownFavIds: IntArray? = null,
+        knownCompactIds: IntArray? = null,
+    ) {
         val app = context.applicationContext
-        val manager = AppWidgetManager.getInstance(app)
-        val favIds = manager.getAppWidgetIds(ComponentName(app, OndaWidgetProvider::class.java))
-        val compactIds = manager.getAppWidgetIds(ComponentName(app, OndaCompactWidgetProvider::class.java))
+        val (favIds, compactIds) = if (knownFavIds != null && knownCompactIds != null) {
+            knownFavIds to knownCompactIds
+        } else {
+            activeWidgetIds(app)
+        }
         if (favIds.isEmpty() && compactIds.isEmpty()) return
 
+        val manager = AppWidgetManager.getInstance(app)
         io.launch {
             val snap = readSnapshot(app)
-            val artBitmap = snap.artUri?.let { Uri.parse(it) }?.let { uri ->
-                ArtworkProvider.loadWidgetBitmap(app, uri, sizePx = 128, cornerPx = 28f)
+            val uriStr = snap.artUri
+            val artBitmap = when {
+                uriStr.isNullOrBlank() -> null
+                uriStr == cachedArtUri && cachedArtBitmap?.isRecycled == false -> cachedArtBitmap
+                else -> ArtworkProvider.loadWidgetBitmap(app, Uri.parse(uriStr), sizePx = 128, cornerPx = 28f)?.also {
+                    cachedArtUri = uriStr
+                    cachedArtBitmap = it
+                }
             }
             if (favIds.isNotEmpty()) {
                 favIds.forEach { id ->
                     manager.updateAppWidget(id, OndaWidgetProvider.buildViews(app, id, snap, artBitmap))
                 }
                 if (refreshFavoritesGrid) {
+                    @Suppress("DEPRECATION")
                     manager.notifyAppWidgetViewDataChanged(favIds, R.id.widget_fav_grid)
                 }
             }

@@ -24,10 +24,11 @@ enum class BufferProfile(
     val maxBufferMs: Int,
     val playbackBufferMs: Int,
     val rebufferMs: Int,
+    val targetBufferBytes: Int,
 ) {
-    FAST(5_000, 15_000, 1_000, 2_000),
-    BALANCED(15_000, 45_000, 2_500, 4_000),
-    STABLE(30_000, 90_000, 4_000, 6_000),
+    FAST(5_000, 15_000, 1_000, 2_000, 1 * 1024 * 1024),
+    BALANCED(12_000, 35_000, 2_000, 3_500, 2 * 1024 * 1024),
+    STABLE(20_000, 60_000, 3_000, 5_000, 3 * 1024 * 1024),
 }
 
 @Serializable
@@ -59,6 +60,8 @@ data class AppSettings(
     val language: AppLanguage = AppLanguage.PT,
     val podcastSpeed: Float = 1.0f,
     val homeFavoritesCollapsed: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val dismissedUpdateTag: String = "",
 )
 
 object AppSettingsStore {

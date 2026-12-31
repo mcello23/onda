@@ -27,7 +27,7 @@
   "stationuuid": "onda-br-alpha-fm",
   "name": "Alpha FM 101.7",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_ALPHAFM_ADP.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/pt/4/47/Alpha_FM.png",
+  "favicon": "https://cdn-profiles.tunein.com/s8129/images/logog.jpg?t=1693464953000",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,adult contemporary,mpb",
@@ -38,20 +38,34 @@
  {
   "stationuuid": "onda-br-antena-1",
   "name": "Antena 1 HD 94.7",
-  "url_resolved": "https://stream.antena1.com.br/stream20",
+  "url_resolved": "https://hd-antena1.crossradio.com.br/stream/2;",
   "favicon": "https://a1media.antena1.com.br/image/streams/400x400/antena1-hd.png",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,adult contemporary,soft rock",
-  "codec": "AAC",
+  "codec": "AAC+",
   "bitrate": 320,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://antenaone.crossradio.com.br/stream/2;",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   },
+   {
+    "url": "https://antenaone.crossradio.com.br/stream/1;",
+    "codec": "AAC+",
+    "bitrate": 96,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-jovem-pan-fm",
   "name": "Jovem Pan FM 100.9",
   "url_resolved": "https://stream.zeno.fm/c45wbq2us3buv",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/2/27/Jovem_Pan_FM_logo_2022.png",
+  "favicon": "https://cdn-profiles.tunein.com/s122944/images/logog.png?t=158920",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,pop,hits",
@@ -74,26 +88,42 @@
  {
   "stationuuid": "onda-br-mix-fm",
   "name": "Mix FM 106.3",
-  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULOAAC.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/pt/7/7c/Logotipo_da_Mix_FM.png",
+  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULO.mp3",
+  "favicon": "https://cdn-profiles.tunein.com/s86725/images/logog.png?t=1",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,pop,hits",
-  "codec": "AAC+",
-  "bitrate": 64,
-  "hls": 0
+  "codec": "MP3",
+  "bitrate": 96,
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULOAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 64,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-nova-brasil-fm",
   "name": "Novabrasil FM 89.7",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/NOVABRASIL_SPAAC.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/6/6f/Novabrasil_logo_2025.png",
+  "favicon": "https://cdn-profiles.tunein.com/s8316/images/logog.png?t=160459",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,mpb,brazilian",
   "codec": "AAC+",
   "bitrate": 96,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/NOVABRASIL_SP.mp3",
+    "codec": "MP3",
+    "bitrate": 96,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-cbn-sp",
@@ -111,7 +141,7 @@
   "stationuuid": "onda-br-bandnews-fm-sp",
   "name": "BandNews FM 96.9",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/BANDNEWSFM_SP_ADP.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/1/10/BandNews_FM_96.9_FM_logo_2019.png",
+  "favicon": "https://cdn-profiles.tunein.com/s98807/images/logog.png",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,news,talk",
@@ -122,14 +152,22 @@
  {
   "stationuuid": "onda-br-eldorado-fm",
   "name": "Rádio Eldorado 107.3",
-  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_ELDORADOAAC.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ec/Logotipo_da_R%C3%A1dio_Eldorado_FM_107.9%2C_de_S%C3%A3o_Paulo.png/500px-Logotipo_da_R%C3%A1dio_Eldorado_FM_107.9%2C_de_S%C3%A3o_Paulo.png",
+  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_ELDORADO.mp3",
+  "favicon": "https://cdn-profiles.tunein.com/s125627/images/logog.png?t=1",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,mpb,news",
-  "codec": "AAC+",
-  "bitrate": 64,
-  "hls": 0
+  "codec": "MP3",
+  "bitrate": 96,
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_ELDORADOAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 64,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-radio-disney",
@@ -207,7 +245,7 @@
   "stationuuid": "onda-us-kcrw",
   "name": "KCRW 89.9 FM Los Angeles",
   "url_resolved": "https://streams.kcrw.com/kcrw_aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/en/thumb/c/c4/KCRW_2025_BLACK_LOGO_FILLED.png/500px-KCRW_2025_BLACK_LOGO_FILLED.png",
+  "favicon": "https://cdn-profiles.tunein.com/s32152/images/logog.png?t=5",
   "country": "United States",
   "countrycode": "US",
   "tags": "los angeles,eclectic,public radio",
@@ -219,7 +257,7 @@
   "stationuuid": "onda-us-kcrw-eclectic24",
   "name": "KCRW Eclectic24",
   "url_resolved": "https://streams.kcrw.com/e24_aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/en/thumb/c/c4/KCRW_2025_BLACK_LOGO_FILLED.png/500px-KCRW_2025_BLACK_LOGO_FILLED.png",
+  "favicon": "https://cdn-profiles.tunein.com/s32152/images/logog.png?t=5",
   "country": "United States",
   "countrycode": "US",
   "tags": "eclectic,indie,alternative",
@@ -231,7 +269,7 @@
   "stationuuid": "onda-us-wfmu",
   "name": "WFMU 91.1 FM",
   "url_resolved": "https://stream0.wfmu.org/freeform-extrahigh-primary.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/b/b6/WFMU_Logo_bw.jpg",
+  "favicon": "https://cdn-profiles.tunein.com/s27581/images/logog.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "new jersey,freeform,eclectic",
@@ -267,7 +305,7 @@
   "stationuuid": "onda-us-kutx",
   "name": "KUTX 98.9 Austin",
   "url_resolved": "https://streams.kut.org/4428_192.mp3",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/dd/KUTX_2016_logo.svg/960px-KUTX_2016_logo.svg.png",
+  "favicon": "https://kutx.org/wp-content/uploads/2021/07/kutx989-logo.svg",
   "country": "United States",
   "countrycode": "US",
   "tags": "austin,indie,eclectic",
@@ -278,32 +316,60 @@
  {
   "stationuuid": "onda-us-somafm-groove-salad",
   "name": "SomaFM Groove Salad",
-  "url_resolved": "https://hls.somafm.com/hls/groovesalad/320k/program.m3u8",
+  "url_resolved": "https://ice6.somafm.com/groovesalad-256-mp3",
   "favicon": "https://api.somafm.com/logos/512/groovesalad512.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "ambient,downtempo,chillout",
-  "codec": "HLS",
-  "bitrate": 320,
-  "hls": 1
+  "codec": "MP3",
+  "bitrate": 256,
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://ice6.somafm.com/groovesalad-128-aac",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   },
+   {
+    "url": "https://ice4.somafm.com/groovesalad-128-mp3",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-us-somafm-indie-pop-rocks",
   "name": "SomaFM Indie Pop Rocks!",
-  "url_resolved": "https://ice4.somafm.com/indiepop-128-aac",
+  "url_resolved": "https://ice6.somafm.com/indiepop-128-aac",
   "favicon": "https://api.somafm.com/logos/512/indiepop512.png",
   "country": "United States",
   "countrycode": "US",
   "tags": "indie pop,indie",
   "codec": "AAC",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://ice4.somafm.com/indiepop-128-aac",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   },
+   {
+    "url": "https://ice6.somafm.com/indiepop-128-mp3",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-us-wwoz",
   "name": "WWOZ 90.7 New Orleans",
   "url_resolved": "https://wwoz-sc.streamguys1.com/wwoz-hi.mp3",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/3/30/WWOZ_90.7.jpg",
+  "favicon": "https://cdn-profiles.tunein.com/s23833/images/logog.jpg?t=3",
   "country": "United States",
   "countrycode": "US",
   "tags": "new orleans,jazz,blues",
@@ -434,14 +500,22 @@
  {
   "stationuuid": "onda-gb-kiss",
   "name": "KISS",
-  "url_resolved": "https://live-bauerkiss.sharp-stream.com/kissnational.mp3?direct=true&aw_0_1st.skey=1602676850",
+  "url_resolved": "https://live-bauerkiss.sharp-stream.com/kissnational.aac?direct=true&aw_0_1st.skey=1602676850",
   "favicon": "https://listenapi.planetradio.co.uk/cdn/logos/1-1/600x600/26.jpg",
   "country": "United Kingdom",
   "countrycode": "GB",
   "tags": "dance,hip hop,r&b",
-  "codec": "MP3",
-  "bitrate": 112,
-  "hls": 0
+  "codec": "AAC+",
+  "bitrate": 48,
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://stream-kiss.hellorayo.co.uk/kissnational.aac?direct=true&aw_0_1st.skey=1602676850",
+    "codec": "AAC+",
+    "bitrate": 48,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-gb-capital",
@@ -471,7 +545,7 @@
   "stationuuid": "onda-gb-nts-1",
   "name": "NTS Radio 1",
   "url_resolved": "https://stream-relay-geo.ntslive.net/stream",
-  "favicon": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/NTS_Radio_logo.svg/500px-NTS_Radio_logo.svg.png",
+  "favicon": "https://cdn-profiles.tunein.com/s150238/images/logog.jpg?t=159537",
   "country": "United Kingdom",
   "countrycode": "GB",
   "tags": "london,eclectic,electronic",
@@ -506,54 +580,86 @@
  {
   "stationuuid": "onda-es-rock-fm",
   "name": "Rock FM",
-  "url_resolved": "https://rockfm-cope-rrcast.flumotion.com/cope/rockfm-low.mp3",
-  "favicon": "https://www.rockfm.fm/estaticos/apple-touch-icon-192x192.png",
+  "url_resolved": "https://rockfm-barcelona.flumotion.com/playlist.m3u8",
+  "favicon": "https://cdn-profiles.tunein.com/s310300/images/logoq.jpg?t=1759242118000",
   "homepage": "https://www.rockfm.fm",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,rock,classic rock",
-  "codec": "MP3",
-  "bitrate": 96,
-  "hls": 0
+  "codec": "AAC",
+  "bitrate": 130,
+  "hls": 1,
+  "variants": [
+   {
+    "url": "https://rockfm-cope.flumotion.com/playlist.m3u8",
+    "codec": "AAC",
+    "bitrate": 64,
+    "hls": 1
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-los40",
   "name": "LOS40",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40.mp3",
-  "favicon": "https://los40es00.epimg.net/iconos/v1.x/v1.0/touch-apple.png",
+  "favicon": "https://cdn-profiles.tunein.com/s309857/images/logog.png?t=1",
   "homepage": "https://los40.com",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,pop,hits",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40AAC.aac",
+    "codec": "AAC+",
+    "bitrate": 56,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-los40-classic",
   "name": "LOS40 Classic",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_CLASSIC.mp3",
-  "favicon": "https://los40es00.epimg.net/estaticos/recursosgraficos/v1/img/app/los40_192.png",
+  "favicon": "https://cdn-profiles.tunein.com/s48753/images/logog.png?t=154324",
   "homepage": "https://los40.com/los40_classic",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,classic rock,classic hits,80s",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_CLASSICAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 56,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-cadena-ser",
   "name": "Cadena SER",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENASER.mp3",
-  "favicon": "https://www.google.com/s2/favicons?domain=cadenaser.com&sz=256",
+  "favicon": "https://cdn-profiles.tunein.com/s309802/images/logog.png?t=1",
   "homepage": "https://cadenaser.com",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,news,talk",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENASERAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 56,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-rne-radio3",
@@ -584,106 +690,168 @@
  {
   "stationuuid": "onda-es-onda-cero",
   "name": "Onda Cero",
-  "url_resolved": "https://atres-live.ondacero.es/live/ondacero/bitrate_1.m3u8",
+  "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/OCAAC.aac",
   "favicon": "https://statics.atresmedia.com/ondacero/webapp/static/logotipo.svg",
   "homepage": "https://www.ondacero.es",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,news,talk",
-  "codec": "HLS",
+  "codec": "AAC+",
   "bitrate": 128,
-  "hls": 1
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://atres-live.ondacero.es/live/ondacero/master.m3u8",
+    "codec": "HLS",
+    "bitrate": 128,
+    "hls": 1
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-europa-fm",
   "name": "Europa FM",
-  "url_resolved": "https://stream.zeno.fm/se76qau1hc9uv",
+  "url_resolved": "https://one.cloudstreaming.eu/proxy/europa/stream",
   "favicon": "https://statics.atresmedia.com/europafm/webapp/static/logotipo.svg",
   "homepage": "https://www.europafm.com",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,pop,hits",
-  "codec": "AAC",
+  "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://stream.zeno.fm/se76qau1hc9uv",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-cope",
   "name": "COPE",
-  "url_resolved": "https://net1-cope-rrcast.flumotion.com/cope/net1-low.mp3",
-  "favicon": "https://www.cope.es/favicon/cope/apple-touch-icon-192x192.png",
+  "url_resolved": "http://flucast31-h-cloud.flumotion.com/cope/net1.mp3",
+  "favicon": "https://static.mytuner.mobi/media/tvos_radios/871/cope-madrid.51d780e3.png",
   "homepage": "https://www.cope.es",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,news,talk",
   "codec": "MP3",
   "bitrate": 96,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://net1-cope.flumotion.com/playlist.m3u8",
+    "codec": "AAC",
+    "bitrate": 48,
+    "hls": 1
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-cadena-100",
   "name": "Cadena 100",
-  "url_resolved": "https://cadena100-cope-rrcast.flumotion.com/cope/cadena100-low.mp3",
+  "url_resolved": "https://cadena100bcn-cope.flumotion.com/playlist.m3u8",
   "favicon": "https://www.cadena100.es/estaticos/apple-touch-icon-192x192.png",
   "homepage": "https://www.cadena100.es",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,pop,adult contemporary",
-  "codec": "MP3",
-  "bitrate": 128,
-  "hls": 0
+  "codec": "HLS",
+  "bitrate": 192,
+  "hls": 1,
+  "variants": [
+   {
+    "url": "http://cadena100-streamers-mp3.flumotion.com/cope/cadena100.mp3",
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0
+   },
+   {
+    "url": "https://cadena100-cope.flumotion.com/playlist.m3u8",
+    "codec": "AAC",
+    "bitrate": 64,
+    "hls": 1
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-cadena-dial",
   "name": "Cadena Dial",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENADIAL.mp3",
-  "favicon": "https://www.cadenadial.com/wp-content/uploads/2024/03/cropped-512x512_favicon_dial-180x180.png",
+  "favicon": "https://www.cadenadial.com/wp-content/uploads/2024/03/cropped-512x512_favicon_dial.png",
   "homepage": "https://www.cadenadial.com",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,pop,spanish",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENADIALAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 56,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-kiss-fm",
   "name": "Kiss FM España",
   "url_resolved": "https://bbkissfm.kissfmradio.cires21.com/bbkissfm.mp3",
-  "favicon": "https://www.kissfm.es/wp-content/uploads/2024/10/Logo-KISS-FM_Negativo-Color.png",
+  "favicon": "https://cdn-profiles.tunein.com/s6055/images/logoq.jpg?t=1678104441000",
   "homepage": "https://www.kissfm.es",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,classic hits,80s,pop",
   "codec": "MP3",
-  "bitrate": 128,
+  "bitrate": 56,
   "hls": 0
  },
  {
   "stationuuid": "onda-es-radio-marca",
   "name": "Radio Marca",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOMARCA_NACIONAL_SC",
-  "favicon": "https://www.marca.com/apple-touch-icon-precomposed.png",
+  "favicon": "https://cdn-profiles.tunein.com/s78156/images/logog.jpg?t=3",
   "homepage": "https://www.marca.com",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "madrid,sports,talk",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOMARCA_NACIONALAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 96,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-rac1",
   "name": "RAC1",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
-  "favicon": "https://www.rac1.cat/apple-touch-icon-120x120.png",
+  "favicon": "https://cdn-profiles.tunein.com/s18296/images/logoq.jpg?t=1",
   "homepage": "https://www.rac1.cat",
   "country": "Spain",
   "countrycode": "ES",
   "tags": "barcelona,news,talk",
   "codec": "MP3",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1AAC.aac",
+    "codec": "AAC+",
+    "bitrate": 96,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-es-flaixbac",
@@ -702,27 +870,43 @@
   "stationuuid": "onda-us-radio-paradise-rock",
   "name": "Radio Paradise Rock Mix",
   "url_resolved": "https://stream.radioparadise.com/rock-320",
-  "favicon": "https://radioparadise.com/apple-touch-icon.png",
+  "favicon": "https://radioparadise.com/rpassets/images/logo/logo_2022_nav_244x64.svg",
   "homepage": "https://radioparadise.com",
   "country": "United States",
   "countrycode": "US",
   "tags": "rock,classic rock,alternative",
   "codec": "AAC",
   "bitrate": 320,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://stream.radioparadise.com/rock-128",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-us-radio-paradise-main",
   "name": "Radio Paradise Main Mix",
   "url_resolved": "https://stream.radioparadise.com/aac-320",
-  "favicon": "https://radioparadise.com/apple-touch-icon.png",
+  "favicon": "https://radioparadise.com/rpassets/images/logo/logo_2022_nav_244x64.svg",
   "homepage": "https://radioparadise.com",
   "country": "United States",
   "countrycode": "US",
   "tags": "eclectic,rock,indie",
   "codec": "AAC",
   "bitrate": 320,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://stream.radioparadise.com/aac-128",
+    "codec": "AAC",
+    "bitrate": 128,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-it-virgin-radio",
@@ -754,7 +938,7 @@
   "stationuuid": "onda-de-radio-bob",
   "name": "RADIO BOB! Classic Rock",
   "url_resolved": "https://streams.radiobob.de/bob-classicrock/mp3-192/streams.radiobob.de/",
-  "favicon": "https://www.google.com/s2/favicons?domain=radiobob.de&sz=256",
+  "favicon": "https://images.radiobob.de/files/2025-05/classic_rock_stream_schrift.jpg",
   "homepage": "https://www.radiobob.de",
   "country": "Germany",
   "countrycode": "DE",
@@ -767,20 +951,28 @@
   "stationuuid": "onda-fr-fip",
   "name": "FIP Radio France",
   "url_resolved": "https://stream.radiofrance.fr/fip/fip.m3u8",
-  "favicon": "https://upload.wikimedia.org/wikipedia/fr/thumb/d/d5/FIP_logo_2005.svg/500px-FIP_logo_2005.svg.png",
+  "favicon": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/5a/5b/c1/5a5bc1ee-a965-d95b-c074-edc0f0fddbfc/mza_12768080290056813898.jpg/600x600bb.jpg",
   "homepage": "https://www.radiofrance.fr/fip",
   "country": "France",
   "countrycode": "FR",
   "tags": "eclectic,jazz,chillout",
   "codec": "HLS",
   "bitrate": 192,
-  "hls": 1
+  "hls": 1,
+  "variants": [
+   {
+    "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+    "codec": "AAC",
+    "bitrate": 192,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-fr-fip-rock",
   "name": "FIP Rock",
   "url_resolved": "https://icecast.radiofrance.fr/fiprock-hifi.aac",
-  "favicon": "https://upload.wikimedia.org/wikipedia/fr/thumb/d/d5/FIP_logo_2005.svg/500px-FIP_logo_2005.svg.png",
+  "favicon": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/5a/5b/c1/5a5bc1ee-a965-d95b-c074-edc0f0fddbfc/mza_12768080290056813898.jpg/600x600bb.jpg",
   "homepage": "https://www.radiofrance.fr/fip/radio-rock",
   "country": "France",
   "countrycode": "FR",
