@@ -112,6 +112,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
     val episodesLoading by vm.episodesLoading.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingReorderUuid by rememberSaveable { mutableStateOf<String?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
     var showCountryPicker by rememberSaveable { mutableStateOf(false) }
     var showHistory by rememberSaveable { mutableStateOf(false) }
@@ -216,33 +217,39 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                         },
                         onPlayPodcast = vm::playPodcast,
                         onToggleFavorite = vm::toggleFavorite,
-                        onToggleFavoritesCollapsed = {
-                            vm.setHomeFavoritesCollapsed(!settings.homeFavoritesCollapsed)
-                        },
-                        onOpenFavoritesTab = { tab = 1 },
-                        onOpenExploreCountry = {
-                            vm.selectGenre(null)
-                            tab = 2
-                        },
-                        onOpenWorldRock = {
-                            vm.selectGenre("rock")
-                            tab = 2
-                        },
-                        onOpenHistory = { showHistory = true },
-                        onOpenSleepTimer = { showSleepTimer = true },
-                        onOpenAddCustom = { showAddCustom = true },
-                    )
-                    1 -> FavoritesTab(
-                        lang = lang,
-                        favorites = favorites,
-                        now = now,
-                        onPlayStation = vm::play,
-                        onToggleFavorite = vm::toggleFavorite,
-                        onMoveFavorite = vm::moveFavorite,
-                        onReorderFavorites = vm::reorderFavorites,
-                        onOpenAddCustom = { showAddCustom = true },
-                        onOpenExplore = { tab = 2 },
-                    )
+                         onToggleFavoritesCollapsed = {
+                             vm.setHomeFavoritesCollapsed(!settings.homeFavoritesCollapsed)
+                         },
+                         onOpenFavoritesTab = { tab = 1 },
+                         onLongPressFavorite = { st ->
+                             pendingReorderUuid = st.uuid
+                             tab = 1
+                         },
+                         onOpenExploreCountry = {
+                             vm.selectGenre(null)
+                             tab = 2
+                         },
+                         onOpenWorldRock = {
+                             vm.selectGenre("rock")
+                             tab = 2
+                         },
+                         onOpenHistory = { showHistory = true },
+                         onOpenSleepTimer = { showSleepTimer = true },
+                         onOpenAddCustom = { showAddCustom = true },
+                     )
+                     1 -> FavoritesTab(
+                         lang = lang,
+                         favorites = favorites,
+                         now = now,
+                         onPlayStation = vm::play,
+                         onToggleFavorite = vm::toggleFavorite,
+                         onMoveFavorite = vm::moveFavorite,
+                         onReorderFavorites = vm::reorderFavorites,
+                         initialReorderUuid = pendingReorderUuid,
+                         onConsumedInitialReorder = { pendingReorderUuid = null },
+                         onOpenAddCustom = { showAddCustom = true },
+                         onOpenExplore = { tab = 2 },
+                     )
                     2 -> ExploreTab(
                         lang = lang,
                         query = query,

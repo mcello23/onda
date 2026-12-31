@@ -62,4 +62,33 @@ test.describe('Favorites & Custom Radio', () => {
     await expect(screen.getByText('Onda Test FM').first()).toBeVisible();
     await expect(screen.getByTestId('mini_player')).toBeVisible();
   });
+
+  test('reorders multiple favorite stations in Favorites tab', async ({ app, device, screen }) => {
+    await launchFreshOnda(app, device, screen);
+
+    // Add two custom favorite stations so we have 2 items in known order: Beta (#1), Alpha (#2)
+    await screen.getByTestId('home_add_custom').tap();
+    await screen.getByTestId('custom_radio_name').fill('Alpha Rock FM');
+    await screen.getByTestId('custom_radio_url').fill('https://example.com/alpha.m3u8');
+    await screen.getByTestId('custom_radio_confirm').tap();
+    await expect(screen.getByText('Adicionar Rádio Manual')).toBeHidden();
+
+    await screen.getByTestId('home_add_custom').tap();
+    await screen.getByTestId('custom_radio_name').fill('Beta Jazz FM');
+    await screen.getByTestId('custom_radio_url').fill('https://example.com/beta.m3u8');
+    await screen.getByTestId('custom_radio_confirm').tap();
+    await expect(screen.getByText('Adicionar Rádio Manual')).toBeHidden();
+
+    // Go to Favorites tab and enter Reorder mode
+    await screen.getByTestId('nav_favorites').tap();
+    await screen.getByTestId('favorites_reorder_toggle').tap();
+    await expect(screen.getByText('Pronto')).toBeVisible();
+
+    // Move #2 (Alpha Rock FM) to #1 via 1-tap Move-to-Top button, then tap Done
+    await screen.getByLabel('Mover para o topo').tap();
+    await screen.getByTestId('favorites_reorder_toggle').tap();
+    await expect(screen.getByText('Ordenar')).toBeVisible();
+    await expect(screen.getByText('Alpha Rock FM')).toBeVisible();
+    await expect(screen.getByText('Beta Jazz FM')).toBeVisible();
+  });
 });

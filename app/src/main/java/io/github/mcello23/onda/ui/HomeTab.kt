@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.countryFlag
 import io.github.mcello23.onda.playback.SleepTimerStatus
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeTab(
     lang: AppLanguage,
@@ -90,6 +93,7 @@ fun HomeTab(
     onToggleFavorite: (Station) -> Unit,
     onToggleFavoritesCollapsed: () -> Unit,
     onOpenFavoritesTab: () -> Unit,
+    onLongPressFavorite: (Station) -> Unit = {},
     onOpenExploreCountry: () -> Unit,
     onOpenWorldRock: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -336,7 +340,12 @@ fun HomeTab(
                                         modifier = Modifier
                                             .width(74.dp)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .clickable { onPlayStation(station, Library.FAVORITES) }
+                                            .combinedClickable(
+                                                onClick = { onPlayStation(station, Library.FAVORITES) },
+                                                onLongClick = {
+                                                    if (favorites.size > 1) onLongPressFavorite(station)
+                                                },
+                                            )
                                             .padding(vertical = 2.dp),
                                     ) {
                                         Surface(

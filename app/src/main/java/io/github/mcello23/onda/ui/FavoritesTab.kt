@@ -2,12 +2,11 @@ package io.github.mcello23.onda.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,9 +32,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HighQuality
@@ -61,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -72,8 +75,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -88,6 +91,9 @@ import io.github.mcello23.onda.data.Station
 import io.github.mcello23.onda.data.StreamVariant
 import java.util.Locale
 
+// Number of fixed LazyColumn header items above "edit-*" rows when editing && query.isEmpty()
+private const val REORDER_HEADER_ITEM_COUNT = 2
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun FavoritesTab(
@@ -98,6 +104,8 @@ fun FavoritesTab(
     onToggleFavorite: (Station) -> Unit,
     onMoveFavorite: (Int, Int) -> Unit,
     onReorderFavorites: (List<String>) -> Unit = {},
+    initialReorderUuid: String? = null,
+    onConsumedInitialReorder: () -> Unit = {},
     onOpenAddCustom: () -> Unit,
     onOpenExplore: () -> Unit,
 ) {
@@ -112,25 +120,47 @@ fun FavoritesTab(
         editing = false
     }
 
-    // Working copy used during live drag-and-drop so we only persist once on drop (zero jank / disk spam)
+    // Working copy used during live drag-and-drop so we persist cleanly once on drop
     var workingList by remember { mutableStateOf(favorites) }
     var draggedUuid by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragFingerY by remember { mutableFloatStateOf(0f) }
+    var grabOffsetInCardY by remember { mutableFloatStateOf(0f) }
+    var draggedCardSizePx by remember { mutableIntStateOf(0) }
     var autoScrollSpeedPx by remember { mutableFloatStateOf(0f) }
+
+    // Tap-to-Select & Tap-Destination state ("selecionar estação -> tocar na nova posição")
+    var selectedMoveUuid by rememberSaveable { mutableStateOf<String?>(null) }
     var undoSnapshot by remember { mutableStateOf<List<String>?>(null) }
     var jumpDialogStation by remember { mutableStateOf<Station?>(null) }
 
-    LaunchedEffect(favorites, draggedUuid) {
+    LaunchedEffect(favorites) {
         if (draggedUuid == null) {
             workingList = favorites
         }
+        if (selectedMoveUuid != null && favorites.none { it.uuid == selectedMoveUuid }) {
+            selectedMoveUuid = null
+        }
     }
 
-    val latestWorkingList by rememberUpdatedState(workingList)
+    // Support jumping straight into Reorder mode from Home long-press
+    LaunchedEffect(initialReorderUuid) {
+        val targetId = initialReorderUuid ?: return@LaunchedEffect
+        if (favorites.size > 1) {
+            search = ""
+            editing = true
+            selectedMoveUuid = targetId
+            val idx = favorites.indexOfFirst { it.uuid == targetId }
+            if (idx >= 0) {
+                listState.scrollToItem((REORDER_HEADER_ITEM_COUNT + idx - 1).coerceAtLeast(0))
+            }
+        }
+        onConsumedInitialReorder()
+    }
+
     val latestOnReorder by rememberUpdatedState(onReorderFavorites)
 
     fun commitNewOrder(newStations: List<Station>, recordUndo: Boolean = true) {
-        val currentIds = latestWorkingList.map { it.uuid }
+        val currentIds = workingList.map { it.uuid }
         val nextIds = newStations.map { it.uuid }
         if (currentIds == nextIds) return
         if (recordUndo) {
@@ -140,38 +170,50 @@ fun FavoritesTab(
         latestOnReorder(nextIds)
     }
 
+    fun moveSingleStation(fromIdx: Int, toIdx: Int) {
+        val current = workingList
+        if (fromIdx !in current.indices || toIdx !in current.indices || fromIdx == toIdx) return
+        undoSnapshot = current.map { it.uuid }
+        val mutable = current.toMutableList()
+        val moved = mutable.removeAt(fromIdx)
+        mutable.add(toIdx, moved)
+        workingList = mutable
+        onMoveFavorite(fromIdx, toIdx)
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
     fun trySwapDraggedItem(movingDown: Boolean): Boolean {
         val activeId = draggedUuid ?: return false
-        val activeKey = "edit-$activeId"
-        val visible = listState.layoutInfo.visibleItemsInfo
-        val currentInfo = visible.firstOrNull { it.key == activeKey } ?: return false
-        val floatingCenterY = currentInfo.offset + dragOffsetY + (currentInfo.size / 2f)
-
-        val targetInfo = if (movingDown) {
-            visible.lastOrNull { candidate ->
-                val k = candidate.key as? String ?: return@lastOrNull false
-                k.startsWith("edit-") && k != activeKey &&
-                    candidate.offset > currentInfo.offset &&
-                    floatingCenterY >= candidate.offset + (candidate.size / 2f)
-            }
-        } else {
-            visible.firstOrNull { candidate ->
-                val k = candidate.key as? String ?: return@firstOrNull false
-                k.startsWith("edit-") && k != activeKey &&
-                    candidate.offset < currentInfo.offset &&
-                    floatingCenterY <= candidate.offset + (candidate.size / 2f)
-            }
-        } ?: return false
-
-        val targetUuid = (targetInfo.key as String).removePrefix("edit-")
-        val currentOrder = latestWorkingList
+        val currentOrder = workingList
         val fromIdx = currentOrder.indexOfFirst { it.uuid == activeId }
-        val toIdx = currentOrder.indexOfFirst { it.uuid == targetUuid }
-        if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return false
+        if (fromIdx == -1) return false
+
+        val slots = listState.layoutInfo.visibleItemsInfo
+            .filter { (it.key as? String)?.startsWith("edit-") == true }
+            .sortedBy { it.offset }
+        if (slots.isEmpty()) return false
+
+        val baseListIdx = (slots.first().index - REORDER_HEADER_ITEM_COUNT).coerceAtLeast(0)
+        val itemHeight = draggedCardSizePx.takeIf { it > 0 } ?: slots.first().size
+        val floatingCenterY = (dragFingerY - grabOffsetInCardY) + (itemHeight / 2f)
+
+        val matchedSlotIdx = if (movingDown) {
+            slots.indexOfLast { slot -> floatingCenterY >= slot.offset + (slot.size / 2f) }
+        } else {
+            slots.indexOfFirst { slot -> floatingCenterY <= slot.offset + (slot.size / 2f) }
+        }
+        if (matchedSlotIdx == -1) return false
+
+        val toIdx = (baseListIdx + matchedSlotIdx).coerceIn(0, currentOrder.lastIndex)
+        if (toIdx == fromIdx) return false
+        if (movingDown && toIdx < fromIdx) return false
+        if (!movingDown && toIdx > fromIdx) return false
 
         val firstAnchorIdx = listState.firstVisibleItemIndex
         val firstAnchorOffset = listState.firstVisibleItemScrollOffset
-        val touchesFirstVisible = currentInfo.index == firstAnchorIdx || targetInfo.index == firstAnchorIdx
+        val touchesFirstVisible =
+            (REORDER_HEADER_ITEM_COUNT + fromIdx) == firstAnchorIdx ||
+                (REORDER_HEADER_ITEM_COUNT + toIdx) == firstAnchorIdx
 
         val mutable = currentOrder.toMutableList()
         val moved = mutable.removeAt(fromIdx)
@@ -181,7 +223,6 @@ fun FavoritesTab(
         if (touchesFirstVisible) {
             listState.requestScrollToItem(firstAnchorIdx, firstAnchorOffset)
         }
-        dragOffsetY += (currentInfo.offset - targetInfo.offset).toFloat()
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         return true
     }
@@ -198,9 +239,10 @@ fun FavoritesTab(
         }
     }
 
-    val handleZoneWidthPx = with(density) { 68.dp.toPx() }
-    val edgeThresholdPx = with(density) { 92.dp.toPx() }
-    val maxScrollSpeedPx = with(density) { 22.dp.toPx() }
+    val handleZoneWidthPx = with(density) { 80.dp.toPx() }
+    val rightButtonsWidthPx = with(density) { 154.dp.toPx() }
+    val edgeThresholdPx = with(density) { 96.dp.toPx() }
+    val maxScrollSpeedPx = with(density) { 24.dp.toPx() }
 
     val query = search.trim()
     val filtered = remember(favorites, query) {
@@ -219,10 +261,15 @@ fun FavoritesTab(
             .testTag("favorites_tab")
             .then(
                 if (editing && query.isEmpty()) {
+                    // PointerEventPass.Initial runs TOP-DOWN before LazyColumn.scrollable (Main pass),
+                    // preventing LazyColumn from ever stealing vertical drags on the handle or held cards!
                     Modifier.pointerInput(Unit) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (down.position.x > handleZoneWidthPx) return@awaitEachGesture
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val x = down.position.x
+                            if (x > size.width - rightButtonsWidthPx) {
+                                return@awaitEachGesture
+                            }
 
                             val hitItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
                                 val keyStr = info.key as? String ?: return@firstOrNull false
@@ -231,34 +278,78 @@ fun FavoritesTab(
                                     down.position.y <= (info.offset + info.size)
                             } ?: return@awaitEachGesture
 
-                            var initialDeltaY = 0f
-                            val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                                change.consume()
-                                initialDeltaY = overSlop
-                            } ?: return@awaitEachGesture
-
-                            val startSnapshot = latestWorkingList.map { it.uuid }
                             val hitUuid = (hitItem.key as String).removePrefix("edit-")
+                            val isDirectHandleTouch = x <= handleZoneWidthPx
+                            var activeFingerY = down.position.y
+
+                            if (isDirectHandleTouch) {
+                                // Instant drag on the ⋮⋮ grip handle: consume DOWN in Initial pass immediately
+                                // so LazyColumn.scrollable and row clickable never claim this pointer.
+                                down.consume()
+                            } else {
+                                // Touch on card body: quick flick scrolls list; quick tap selects/drops; >=200ms hold drags!
+                                val slop = viewConfiguration.touchSlop
+                                val holdThresholdMs = 200L
+                                val cancelledBeforeHold = withTimeoutOrNull(holdThresholdMs) {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        if (ch == null || !ch.pressed) return@withTimeoutOrNull true
+                                        activeFingerY = ch.position.y
+                                        val heldMs = ch.uptimeMillis - down.uptimeMillis
+                                        if (heldMs >= holdThresholdMs) {
+                                            ch.consume()
+                                            return@withTimeoutOrNull false
+                                        }
+                                        if ((ch.position - down.position).getDistance() > slop) {
+                                            return@withTimeoutOrNull true
+                                        }
+                                    }
+                                    @Suppress("UNREACHABLE_CODE")
+                                    true
+                                }
+                                if (cancelledBeforeHold == true) return@awaitEachGesture
+                            }
+
+                            val startSnapshot = workingList.map { it.uuid }
+                            val latestHitInfo = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == "edit-$hitUuid" } ?: hitItem
+                            selectedMoveUuid = null
+                            grabOffsetInCardY = (activeFingerY - latestHitInfo.offset).coerceIn(
+                                0f,
+                                latestHitInfo.size.toFloat().coerceAtLeast(1f),
+                            )
+                            draggedCardSizePx = latestHitInfo.size
+                            dragFingerY = activeFingerY
                             draggedUuid = hitUuid
-                            dragOffsetY = initialDeltaY
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
                             try {
-                                verticalDrag(dragStart.id) { change ->
-                                    val dy = change.positionChange().y
-                                    change.consume()
-                                    dragOffsetY += dy
+                                var prevY = activeFingerY
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) {
+                                        ch.consume()
+                                        break
+                                    }
+                                    val newY = ch.position.y
+                                    val dy = newY - prevY
+                                    prevY = newY
+                                    ch.consume()
+                                    dragFingerY = newY
 
                                     val viewportTop = listState.layoutInfo.viewportStartOffset.toFloat()
                                     val viewportBottom = listState.layoutInfo.viewportEndOffset.toFloat()
-                                    val y = change.position.y
                                     autoScrollSpeedPx = when {
-                                        y < viewportTop + edgeThresholdPx -> {
-                                            val ratio = ((viewportTop + edgeThresholdPx - y) / edgeThresholdPx).coerceIn(0.15f, 1f)
+                                        newY < viewportTop + edgeThresholdPx -> {
+                                            val ratio = ((viewportTop + edgeThresholdPx - newY) / edgeThresholdPx)
+                                                .coerceIn(0.18f, 1f)
                                             -maxScrollSpeedPx * ratio
                                         }
-                                        y > viewportBottom - edgeThresholdPx -> {
-                                            val ratio = ((y - (viewportBottom - edgeThresholdPx)) / edgeThresholdPx).coerceIn(0.15f, 1f)
+                                        newY > viewportBottom - edgeThresholdPx -> {
+                                            val ratio = ((newY - (viewportBottom - edgeThresholdPx)) / edgeThresholdPx)
+                                                .coerceIn(0.18f, 1f)
                                             maxScrollSpeedPx * ratio
                                         }
                                         else -> 0f
@@ -270,13 +361,12 @@ fun FavoritesTab(
                                 }
                             } finally {
                                 autoScrollSpeedPx = 0f
-                                val finalIds = latestWorkingList.map { it.uuid }
-                                draggedUuid = null
-                                dragOffsetY = 0f
+                                val finalIds = workingList.map { it.uuid }
                                 if (finalIds != startSnapshot) {
                                     undoSnapshot = startSnapshot
                                     latestOnReorder(finalIds)
                                 }
+                                draggedUuid = null
                             }
                         }
                     }
@@ -287,7 +377,7 @@ fun FavoritesTab(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Header
+        // Item 0: Header
         item(key = "favorites_header") {
             Row(
                 Modifier
@@ -321,32 +411,25 @@ fun FavoritesTab(
                     }
                 }
                 if (favorites.size > 1 && query.isEmpty()) {
-                    if (editing) {
-                        FilledTonalButton(
-                            onClick = {
-                                editing = false
-                                undoSnapshot = null
-                            },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("favorites_reorder_toggle"),
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(L(lang, "Pronto", "Done"), fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { editing = true },
-                            modifier = Modifier.testTag("favorites_reorder_toggle"),
-                        ) {
-                            Icon(
-                                Icons.Default.SwapVert,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(L(lang, "Ordenar", "Reorder"), fontWeight = FontWeight.SemiBold)
-                        }
+                    FilledTonalButton(
+                        onClick = {
+                            editing = !editing
+                            selectedMoveUuid = null
+                            if (!editing) undoSnapshot = null
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("favorites_reorder_toggle"),
+                    ) {
+                        Icon(
+                            if (editing) Icons.Default.Check else Icons.Default.SwapVert,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (editing) L(lang, "Pronto", "Done") else L(lang, "Ordenar", "Reorder"),
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
                 IconButton(
@@ -358,108 +441,218 @@ fun FavoritesTab(
             }
         }
 
-        // Filter bar when browsing, OR Quick-Reorder helper & 1-tap sort chips when editing
+        // Item 1: Filter bar when browsing, OR Reorder toolbar + active "Selected-to-Move" bar when editing
         if (favorites.isNotEmpty()) {
             if (editing && query.isEmpty()) {
                 item(key = "favorites_reorder_toolbar") {
+                    val selectedStation = remember(workingList, selectedMoveUuid) {
+                        selectedMoveUuid?.let { id -> workingList.firstOrNull { it.uuid == id } }
+                    }
+                    val selectedIdx = remember(workingList, selectedMoveUuid) {
+                        selectedMoveUuid?.let { id -> workingList.indexOfFirst { it.uuid == id } } ?: -1
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        color = if (selectedStation != null) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedStation != null) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        ),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     ) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(
-                                L(
-                                    lang,
-                                    "Arraste pela alça ≡, use ⤒ para enviar ao #1 em 1 toque ou toque no número # para escolher a posição.",
-                                    "Drag by the ≡ handle, tap ⤒ to jump to #1 in 1 tap, or tap the # badge to pick any position.",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                undoSnapshot?.let { previousIds ->
+                        if (selectedStation != null && selectedIdx >= 0) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    StationArt(selectedStation, Modifier.size(34.dp), corner = 10.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            L(
+                                                lang,
+                                                "Movendo #${selectedIdx + 1}: ${selectedStation.displayName}",
+                                                "Moving #${selectedIdx + 1}: ${selectedStation.displayName}",
+                                            ),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            L(
+                                                lang,
+                                                "Role a lista e toque na posição onde quer soltar, ou use os atalhos:",
+                                                "Scroll and tap any row to drop it there, or use quick actions:",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { selectedMoveUuid = null },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = L(lang, "Cancelar seleção", "Cancel selection"),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (selectedIdx > 0) {
+                                        AssistChip(
+                                            onClick = {
+                                                moveSingleStation(selectedIdx, 0)
+                                                selectedMoveUuid = null
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text(L(lang, "Ir para #1 (Topo)", "Move to #1 (Top)"), fontWeight = FontWeight.Bold) },
+                                            modifier = Modifier.testTag("fav_selected_to_top"),
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                        AssistChip(
+                                            onClick = { moveSingleStation(selectedIdx, selectedIdx - 1) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text(L(lang, "Subir 1", "Up 1")) },
+                                            modifier = Modifier.testTag("fav_selected_up"),
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
+                                    if (selectedIdx < workingList.lastIndex) {
+                                        AssistChip(
+                                            onClick = { moveSingleStation(selectedIdx, selectedIdx + 1) },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text(L(lang, "Descer 1", "Down 1")) },
+                                            modifier = Modifier.testTag("fav_selected_down"),
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                        AssistChip(
+                                            onClick = {
+                                                moveSingleStation(selectedIdx, workingList.lastIndex)
+                                                selectedMoveUuid = null
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.VerticalAlignBottom, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text(L(lang, "Ir para o fim", "Move to end")) },
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(
+                                    L(
+                                        lang,
+                                        "Arraste pela alça ⋮⋮, toque numa rádio e depois onde quer soltar, ou use ⤒ para ir ao #1.",
+                                        "Drag by the ⋮⋮ handle, tap a station then tap where to drop it, or tap ⤒ for #1.",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    undoSnapshot?.let { previousIds ->
+                                        AssistChip(
+                                            onClick = {
+                                                val byId = workingList.associateBy { it.uuid }
+                                                val restored = previousIds.mapNotNull { byId[it] } +
+                                                    workingList.filter { it.uuid !in previousIds.toSet() }
+                                                undoSnapshot = null
+                                                commitNewOrder(restored, recordUndo = false)
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = {
+                                                Text(L(lang, "Desfazer", "Undo"), fontWeight = FontWeight.Bold)
+                                            },
+                                            colors = AssistChipDefaults.assistChipColors(
+                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            ),
+                                            shape = RoundedCornerShape(999.dp),
+                                        )
+                                    }
                                     AssistChip(
                                         onClick = {
-                                            val byId = workingList.associateBy { it.uuid }
-                                            val restored = previousIds.mapNotNull { byId[it] } +
-                                                workingList.filter { it.uuid !in previousIds.toSet() }
-                                            undoSnapshot = null
-                                            commitNewOrder(restored, recordUndo = false)
+                                            val sorted = workingList.sortedBy { it.displayName.lowercase(Locale.ROOT) }
+                                            commitNewOrder(sorted)
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         },
                                         leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.SortByAlpha, contentDescription = null, modifier = Modifier.size(16.dp))
                                         },
-                                        label = {
-                                            Text(L(lang, "Desfazer", "Undo"), fontWeight = FontWeight.Bold)
+                                        label = { Text("A–Z") },
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    AssistChip(
+                                        onClick = {
+                                            val sorted = workingList.sortedByDescending { st ->
+                                                Station.hdScore(StreamVariant(st.streamUrl, st.codec, st.bitrate, st.hls), onWifi = true)
+                                            }
+                                            commitNewOrder(sorted)
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         },
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        ),
+                                        leadingIcon = {
+                                            Icon(Icons.Default.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text(L(lang, "Qualidade HD", "HD first")) },
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    AssistChip(
+                                        onClick = {
+                                            val sorted = workingList.sortedWith(
+                                                compareBy<Station> { it.countrycode.ifBlank { "ZZ" } }
+                                                    .thenBy { it.displayName.lowercase(Locale.ROOT) }
+                                            )
+                                            commitNewOrder(sorted)
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text(L(lang, "Por país", "By country")) },
+                                        shape = RoundedCornerShape(999.dp),
+                                    )
+                                    AssistChip(
+                                        onClick = {
+                                            commitNewOrder(workingList.reversed())
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text(L(lang, "Inverter", "Reverse")) },
                                         shape = RoundedCornerShape(999.dp),
                                     )
                                 }
-                                AssistChip(
-                                    onClick = {
-                                        val sorted = workingList.sortedBy { it.displayName.lowercase(Locale.ROOT) }
-                                        commitNewOrder(sorted)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.SortByAlpha, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text("A–Z") },
-                                    shape = RoundedCornerShape(999.dp),
-                                )
-                                AssistChip(
-                                    onClick = {
-                                        val sorted = workingList.sortedByDescending { st ->
-                                            Station.hdScore(StreamVariant(st.streamUrl, st.codec, st.bitrate, st.hls), onWifi = true)
-                                        }
-                                        commitNewOrder(sorted)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text(L(lang, "Qualidade HD", "HD first")) },
-                                    shape = RoundedCornerShape(999.dp),
-                                )
-                                AssistChip(
-                                    onClick = {
-                                        val sorted = workingList.sortedWith(
-                                            compareBy<Station> { it.countrycode.ifBlank { "ZZ" } }
-                                                .thenBy { it.displayName.lowercase(Locale.ROOT) }
-                                        )
-                                        commitNewOrder(sorted)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text(L(lang, "Por país", "By country")) },
-                                    shape = RoundedCornerShape(999.dp),
-                                )
-                                AssistChip(
-                                    onClick = {
-                                        commitNewOrder(workingList.reversed())
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
-                                    label = { Text(L(lang, "Inverter", "Reverse")) },
-                                    shape = RoundedCornerShape(999.dp),
-                                )
                             }
                         }
                     }
@@ -470,7 +663,10 @@ fun FavoritesTab(
                         value = search,
                         onValueChange = {
                             search = it
-                            if (it.isNotBlank()) editing = false
+                            if (it.isNotBlank()) {
+                                editing = false
+                                selectedMoveUuid = null
+                            }
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(999.dp),
@@ -560,20 +756,29 @@ fun FavoritesTab(
                 }
             }
         } else if (editing) {
-            // Drag-and-drop + 1-tap Move-to-Top + Tappable #Rank Jump List
+            // Reorder rows (Items 2..N+1): Drag handle (0ms), Hold-anywhere drag (200ms), Tap-to-Select & Tap-to-Drop, 1-Tap #1, and #Rank picker!
             itemsIndexed(
                 items = workingList,
                 key = { _, s -> "edit-${s.uuid}" },
                 contentType = { _, _ -> "fav_reorder_row" },
             ) { idx, station ->
-                val isCurrent = !now.isPodcast && now.station?.uuid == station.uuid
                 val isDragging = draggedUuid == station.uuid
+                val isSelectedToMove = selectedMoveUuid == station.uuid
+                val hasActiveSelection = selectedMoveUuid != null
 
                 val rowModifier = if (isDragging) {
                     Modifier
                         .zIndex(10f)
                         .graphicsLayer {
-                            translationY = dragOffsetY
+                            val laidOutOffset = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == "edit-${station.uuid}" }
+                                ?.offset
+                                ?.toFloat()
+                            translationY = if (laidOutOffset != null) {
+                                (dragFingerY - grabOffsetInCardY) - laidOutOffset
+                            } else {
+                                0f
+                            }
                             scaleX = 1.025f
                             scaleY = 1.025f
                         }
@@ -582,43 +787,72 @@ fun FavoritesTab(
                 }
 
                 Surface(
-                    onClick = { onPlayStation(station, Library.FAVORITES) },
+                    onClick = {
+                        // In Reorder mode, tapping selects a station to move — or drops the selected station right here!
+                        val activeSelId = selectedMoveUuid
+                        if (activeSelId == null) {
+                            selectedMoveUuid = station.uuid
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (activeSelId == station.uuid) {
+                            selectedMoveUuid = null
+                        } else {
+                            val fromIdx = workingList.indexOfFirst { it.uuid == activeSelId }
+                            if (fromIdx != -1) {
+                                moveSingleStation(fromIdx, idx)
+                            }
+                            selectedMoveUuid = null
+                        }
+                    },
                     shape = RoundedCornerShape(20.dp),
-                    shadowElevation = if (isDragging) 12.dp else 0.dp,
-                    tonalElevation = if (isDragging) 6.dp else 0.dp,
+                    shadowElevation = if (isDragging) 14.dp else 0.dp,
+                    tonalElevation = if (isDragging || isSelectedToMove) 6.dp else 0.dp,
                     color = when {
                         isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        isCurrent -> MaterialTheme.colorScheme.primaryContainer
+                        isSelectedToMove -> MaterialTheme.colorScheme.primaryContainer
                         else -> MaterialTheme.colorScheme.surfaceContainer
                     },
                     border = when {
-                        isDragging -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                        isCurrent -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        isDragging || isSelectedToMove -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        hasActiveSelection -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                         else -> null
                     },
                     modifier = rowModifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .testTag("fav_reorder_row_${station.uuid}"),
                 ) {
                     Row(
-                        Modifier.padding(start = 4.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Tactile immediate drag-handle grip zone (0..68dp from screen left)
+                        // Prominent tactile drag grip pill (0..80dp from screen left, instant PointerEventPass.Initial drag)
                         Box(
                             modifier = Modifier
-                                .size(width = 44.dp, height = 46.dp)
+                                .size(width = 48.dp, height = 46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isDragging || isSelectedToMove) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
+                                )
                                 .testTag("fav_drag_${station.uuid}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                Icons.Default.DragHandle,
+                                Icons.Default.DragIndicator,
                                 contentDescription = L(lang, "Arrastar para mover", "Drag to reorder"),
-                                tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isDragging || isSelectedToMove) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(24.dp),
                             )
                         }
 
+                        Spacer(Modifier.width(8.dp))
                         StationArt(station, Modifier.size(44.dp), corner = 13.dp)
 
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -630,9 +864,18 @@ fun FavoritesTab(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "${station.flag} ${station.qualityBadge.ifBlank { station.country }}",
+                                when {
+                                    isSelectedToMove -> L(lang, "Selecionada — toque no destino", "Selected — tap destination")
+                                    hasActiveSelection -> L(lang, "Toque para soltar na #${idx + 1}", "Tap to drop at #${idx + 1}")
+                                    else -> "${station.flag} ${station.qualityBadge.ifBlank { station.country }}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isSelectedToMove || hasActiveSelection) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelectedToMove || hasActiveSelection) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -657,11 +900,7 @@ fun FavoritesTab(
                         // 1-Tap Move to Top (#1) (or Move to Bottom when already at #1)
                         if (idx > 0) {
                             IconButton(
-                                onClick = {
-                                    undoSnapshot = workingList.map { it.uuid }
-                                    onMoveFavorite(idx, 0)
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
+                                onClick = { moveSingleStation(idx, 0) },
                                 modifier = Modifier.size(38.dp).testTag("fav_top_${station.uuid}"),
                             ) {
                                 Icon(
@@ -673,11 +912,7 @@ fun FavoritesTab(
                             }
                         } else if (workingList.size > 1) {
                             IconButton(
-                                onClick = {
-                                    undoSnapshot = workingList.map { it.uuid }
-                                    onMoveFavorite(0, workingList.lastIndex)
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
+                                onClick = { moveSingleStation(0, workingList.lastIndex) },
                                 modifier = Modifier.size(38.dp).testTag("fav_bottom_${station.uuid}"),
                             ) {
                                 Icon(
@@ -704,7 +939,8 @@ fun FavoritesTab(
                 }
             }
         } else {
-            // Expressive 2-column grid for browsing all favorites cleanly (long-press any card to enter Reorder mode!)
+            // Expressive 2-column grid for browsing all favorites cleanly.
+            // Long-pressing any card opens Reorder mode with THAT card pre-selected to move!
             val rows = filtered.chunked(2)
             itemsIndexed(
                 rows,
@@ -729,6 +965,7 @@ fun FavoritesTab(
                                         if (favorites.size > 1 && query.isEmpty()) {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             editing = true
+                                            selectedMoveUuid = station.uuid
                                         }
                                     },
                                 ),
@@ -789,9 +1026,8 @@ fun FavoritesTab(
 
             fun jumpTo(destIdx: Int) {
                 if (destIdx != currentIdx && destIdx in 0 until total) {
-                    undoSnapshot = workingList.map { it.uuid }
-                    onMoveFavorite(currentIdx, destIdx)
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    moveSingleStation(currentIdx, destIdx)
+                    selectedMoveUuid = null
                 }
                 jumpDialogStation = null
             }

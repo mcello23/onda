@@ -30,7 +30,7 @@ val hasReleaseSigning = releaseStoreFile != null &&
 
 val isPlayStoreBuild = project.findProperty("playStoreBuild")?.toString()?.toBoolean() == true
 val baseVersionCode = 9
-val baseVersionName = "1.3.2"
+val baseVersionName = "1.3.3"
 val resolvedVersionCode = System.getenv("ONDA_VERSION_CODE")?.toIntOrNull() ?: baseVersionCode
 val resolvedVersionName = System.getenv("ONDA_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: baseVersionName
 
@@ -124,4 +124,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
