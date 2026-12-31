@@ -4,24 +4,54 @@
   "name": "89 FM A Rádio Rock",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM_ADP.aac",
   "favicon": "https://www.radiorock.com.br/favicon-89.png",
+  "homepage": "https://www.radiorock.com.br",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,rock",
   "codec": "AAC+",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM.mp3",
+    "codec": "MP3",
+    "bitrate": 96,
+    "hls": 0
+   },
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FMAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 64,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-kiss-fm",
   "name": "Kiss FM 92.5",
   "url_resolved": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFM_ADP.aac",
-  "favicon": "https://cdn-profiles.tunein.com/s8334/images/logog.png",
+  "favicon": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/03/24/6b/03246bb2-278c-7a7d-d155-45030f76d962/AppIcon-0-0-1x_U007epad-0-1-85-220.png/600x600bb.jpg",
+  "homepage": "https://kissfm.com.br",
   "country": "Brazil",
   "countrycode": "BR",
   "tags": "são paulo,classic rock,rock",
   "codec": "AAC+",
   "bitrate": 128,
-  "hls": 0
+  "hls": 0,
+  "variants": [
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFM.mp3",
+    "codec": "MP3",
+    "bitrate": 96,
+    "hls": 0
+   },
+   {
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFMAAC.aac",
+    "codec": "AAC+",
+    "bitrate": 64,
+    "hls": 0
+   }
+  ]
  },
  {
   "stationuuid": "onda-br-alpha-fm",

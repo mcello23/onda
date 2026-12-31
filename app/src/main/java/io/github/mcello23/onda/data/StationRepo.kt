@@ -93,13 +93,75 @@ object StationRepo {
         curated = runCatching {
             context.assets.open("stations.json").bufferedReader().use { storageJson.decodeFromString<List<Station>>(it.readText()) }
         }.getOrDefault(emptyList())
-        val byId = curated.associateBy { it.uuid }
-        _favorites.value = loadStations("favorites").map { byId[it.uuid] ?: it }
-        _recent.value = loadStations("recent").map { byId[it.uuid] ?: it }
+        val rawFavorites = loadStations("favorites")
+        val enrichedFavorites = enrichSavedStations(rawFavorites)
+        _favorites.value = enrichedFavorites
+        if (enrichedFavorites != rawFavorites) {
+            saveStations("favorites", enrichedFavorites)
+        }
+        val rawRecent = loadStations("recent")
+        val enrichedRecent = enrichSavedStations(rawRecent)
+        _recent.value = enrichedRecent
+        if (enrichedRecent != rawRecent) {
+            saveStations("recent", enrichedRecent)
+        }
         _songHistory.value = prefs.getString("songHistory", null)?.let {
             runCatching { storageJson.decodeFromString<List<SongHistoryEntry>>(it) }.getOrNull()
         } ?: emptyList()
         remember(curated + _favorites.value + _recent.value)
+    }
+
+    /**
+     * Upgrades persisted stations against the latest curated catalog — both by exact curated UUID
+     * and by canonical stream/mountpoint match (e.g., upgrading an older 64k Radio Browser entry of
+     * Kiss FM, 89 FM, or Mix FM to the curated highest-bitrate stream and verified 600px logo
+     * while preserving the user's saved UUID and favorite position).
+     */
+    internal fun enrichSavedStations(saved: List<Station>, catalog: List<Station> = curated): List<Station> {
+        if (saved.isEmpty() || catalog.isEmpty()) return saved
+        val byId = catalog.associateBy { it.uuid }
+        val byStreamKey = HashMap<String, Station>()
+        catalog.forEach { cur ->
+            cur.allStreamVariants().forEach { v ->
+                canonicalStreamKey(v.url).takeIf { it.isNotBlank() }?.let { key ->
+                    byStreamKey.putIfAbsent(key, cur)
+                }
+            }
+        }
+        return saved.map { st ->
+            if (st.isCustom) return@map st
+            byId[st.uuid]?.let { return@map it }
+            val matchedCurated = st.allStreamVariants()
+                .firstNotNullOfOrNull { v -> byStreamKey[canonicalStreamKey(v.url)] }
+            if (matchedCurated != null) {
+                st.copy(
+                    urlResolved = matchedCurated.urlResolved,
+                    url = matchedCurated.url.ifBlank { matchedCurated.urlResolved },
+                    favicon = matchedCurated.favicon.ifBlank { st.favicon },
+                    homepage = matchedCurated.homepage.ifBlank { st.homepage },
+                    codec = matchedCurated.codec,
+                    bitrate = matchedCurated.bitrate,
+                    hls = matchedCurated.hls,
+                    variants = matchedCurated.variants,
+                )
+            } else {
+                st
+            }
+        }
+    }
+
+    private val STREAMTHEWORLD_MOUNT_REGEX = Regex(
+        "streamtheworld\\.com(?::\\d+)?/(?:api/livestream-redirect/)?([A-Za-z0-9_]+?)(?:_ADP|AAC|_SC)*(?:\\.(?:aac|mp3|m3u8))?(?:/.*)?$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun canonicalStreamKey(rawUrl: String): String {
+        val clean = rawUrl.trim().substringBefore('?').substringBefore('#').trimEnd('/', ';')
+        if (clean.isEmpty()) return ""
+        STREAMTHEWORLD_MOUNT_REGEX.find(clean)?.groupValues?.getOrNull(1)?.let { callsign ->
+            return "stw:${callsign.uppercase(Locale.ROOT)}"
+        }
+        return clean.lowercase(Locale.ROOT).removePrefix("https://").removePrefix("http://")
     }
 
     fun trimMemory() {
@@ -133,6 +195,7 @@ object StationRepo {
             current + station
         }
         saveStations("favorites", _favorites.value)
+        _catalogUpdates.tryEmit(Library.FAVORITES to _favorites.value.size)
     }
 
     fun moveFavorite(fromIndex: Int, toIndex: Int) {
@@ -142,6 +205,27 @@ object StationRepo {
         list.add(toIndex, item)
         _favorites.value = list
         saveStations("favorites", list)
+        _catalogUpdates.tryEmit(Library.FAVORITES to list.size)
+    }
+
+    fun reorderFavorites(orderedUuids: List<String>) {
+        val current = _favorites.value
+        if (current.size <= 1 || orderedUuids.isEmpty()) return
+        val byUuid = current.associateBy { it.uuid }
+        val reordered = buildList(current.size) {
+            val seen = HashSet<String>(current.size)
+            orderedUuids.forEach { id ->
+                val st = byUuid[id]
+                if (st != null && seen.add(id)) add(st)
+            }
+            current.forEach { st ->
+                if (seen.add(st.uuid)) add(st)
+            }
+        }
+        if (reordered == current) return
+        _favorites.value = reordered
+        saveStations("favorites", reordered)
+        _catalogUpdates.tryEmit(Library.FAVORITES to reordered.size)
     }
 
     fun addCustomStation(name: String, streamUrl: String, country: String = "", genre: String = ""): Station {
@@ -158,6 +242,7 @@ object StationRepo {
         remember(listOf(station))
         _favorites.update { listOf(station) + it }
         saveStations("favorites", _favorites.value)
+        _catalogUpdates.tryEmit(Library.FAVORITES to _favorites.value.size)
         return station
     }
 

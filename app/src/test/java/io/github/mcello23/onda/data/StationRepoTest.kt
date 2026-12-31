@@ -235,4 +235,74 @@ class StationRepoTest {
         assertTrue(StationRepo.cached(fav.uuid) != null)
         assertTrue(StationRepo.cached(rec.uuid) != null)
     }
+
+    @Test
+    fun reorderFavoritesAndJumpFromFiftiethToFirstPreservesAllItems() {
+        val sample = (1..50).map { idx ->
+            Station(uuid = "custom-fav-$idx", name = "Station $idx", url = "https://example.com/$idx.aac")
+        }
+        sample.forEach(StationRepo::toggleFavorite)
+        assertEquals(50, StationRepo.favorites.value.size)
+
+        // 1-tap jump from #50 (index 49) straight to #1 (index 0)
+        StationRepo.moveFavorite(49, 0)
+        assertEquals("custom-fav-50", StationRepo.favorites.value.first().uuid)
+        assertEquals("custom-fav-1", StationRepo.favorites.value[1].uuid)
+        assertEquals(50, StationRepo.favorites.value.size)
+
+        // Bulk drag-and-drop / quick-sort reorder retains any unmentioned UUIDs safely at the end
+        StationRepo.reorderFavorites(listOf("custom-fav-25", "custom-fav-10", "custom-fav-50"))
+        val topThree = StationRepo.favorites.value.take(3).map { it.uuid }
+        assertEquals(listOf("custom-fav-25", "custom-fav-10", "custom-fav-50"), topThree)
+        assertEquals(50, StationRepo.favorites.value.size)
+    }
+
+    @Test
+    fun enrichSavedStationsUpgrades64kBrazilianFavoritesAndFixesKissFmLogo() {
+        val kissCurated = StationRepo.curated.first { it.uuid == "onda-br-kiss-fm" }
+        assertFalse("Kiss FM must not use Spanish Europa FM s8334 logo", kissCurated.favicon.contains("s8334"))
+        assertTrue(kissCurated.favicon.contains("600x600bb"))
+        assertEquals(128, kissCurated.bitrate)
+
+        val oldSavedRbKiss64k = Station(
+            uuid = "d12439b1-0bfe-4caa-9dec-6f19af01db3a",
+            name = "Kiss FM São Paulo",
+            urlResolved = "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFMAAC.aac?1655609055880",
+            favicon = "",
+            country = "Brazil",
+            countrycode = "BR",
+            codec = "AAC+",
+            bitrate = 64,
+        )
+        val oldSavedRbMix64k = Station(
+            uuid = "rb-mix-sp-64",
+            name = "MIX São Paulo",
+            urlResolved = "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULOAAC.aac?dist=web",
+            favicon = "",
+            country = "Brazil",
+            countrycode = "BR",
+            codec = "AAC+",
+            bitrate = 64,
+        )
+        val customUntouched = Station(
+            uuid = "custom-user-kiss",
+            name = "My Custom Stream",
+            urlResolved = "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFMAAC.aac",
+            bitrate = 64,
+        )
+
+        val enriched = StationRepo.enrichSavedStations(listOf(oldSavedRbKiss64k, oldSavedRbMix64k, customUntouched))
+        assertEquals("d12439b1-0bfe-4caa-9dec-6f19af01db3a", enriched[0].uuid)
+        assertEquals(128, enriched[0].bitrate)
+        assertTrue(enriched[0].streamUrl.contains("RADIO_KISSFM_ADP.aac"))
+        assertEquals(kissCurated.favicon, enriched[0].favicon)
+
+        assertEquals("rb-mix-sp-64", enriched[1].uuid)
+        assertEquals(96, enriched[1].bitrate)
+        assertTrue(enriched[1].streamUrl.contains("MIXFM_SAOPAULO.mp3"))
+
+        // Custom user stations are never overwritten
+        assertEquals(64, enriched[2].bitrate)
+        assertTrue(enriched[2].streamUrl.contains("RADIO_KISSFMAAC.aac"))
+    }
 }

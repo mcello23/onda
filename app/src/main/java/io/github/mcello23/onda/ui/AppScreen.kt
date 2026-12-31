@@ -239,6 +239,7 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
                         onPlayStation = vm::play,
                         onToggleFavorite = vm::toggleFavorite,
                         onMoveFavorite = vm::moveFavorite,
+                        onReorderFavorites = vm::reorderFavorites,
                         onOpenAddCustom = { showAddCustom = true },
                         onOpenExplore = { tab = 2 },
                     )

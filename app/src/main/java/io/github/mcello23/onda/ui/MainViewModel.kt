@@ -469,6 +469,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         WidgetUpdater.notifyFavoritesChanged(getApplication())
     }
 
+    fun reorderFavorites(orderedUuids: List<String>) {
+        StationRepo.reorderFavorites(orderedUuids)
+        WidgetUpdater.notifyFavoritesChanged(getApplication())
+    }
+
     fun addCustomStation(name: String, url: String, country: String, genre: String) {
         val added = StationRepo.addCustomStation(name, url, country, genre)
         WidgetUpdater.notifyFavoritesChanged(getApplication())
