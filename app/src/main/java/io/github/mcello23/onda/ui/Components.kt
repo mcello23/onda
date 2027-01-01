@@ -3,6 +3,7 @@ package io.github.mcello23.onda.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,9 +12,18 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.sin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -301,39 +311,53 @@ fun AnimatedEqualizerBars(
     playing: Boolean = true,
     modifier: Modifier = Modifier.size(16.dp),
 ) {
-    val heights = if (playing) {
-        val transition = rememberInfiniteTransition(label = "eq")
-        val b1 by transition.animateFloat(
-            initialValue = 0.25f, targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
-            label = "b1"
-        )
-        val b2 by transition.animateFloat(
-            initialValue = 0.9f, targetValue = 0.2f,
-            animationSpec = infiniteRepeatable(tween(340, easing = LinearEasing), RepeatMode.Reverse),
-            label = "b2"
-        )
-        val b3 by transition.animateFloat(
-            initialValue = 0.4f, targetValue = 0.95f,
-            animationSpec = infiniteRepeatable(tween(490, easing = LinearEasing), RepeatMode.Reverse),
-            label = "b3"
-        )
-        listOf(b1, b2, b3)
-    } else {
-        listOf(0.3f, 0.5f, 0.3f)
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        heights.forEach { frac ->
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight(frac)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val powerSave = remember(context, isResumed) {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    }
+    val shouldAnimate = playing && isResumed && !powerSave
+    val phaseState = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "eq")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1_100, easing = LinearEasing), RepeatMode.Restart),
+            label = "phase",
+        )
+    } else {
+        null
+    }
+
+    // Read phaseState?.value ONLY inside Canvas DrawScope so zero Compose recompositions or layout passes occur!
+    Canvas(modifier = modifier) {
+        val phase = phaseState?.value
+        val f1 = if (phase != null) 0.30f + 0.65f * ((sin(phase) + 1f) * 0.5f) else 0.35f
+        val f2 = if (phase != null) 0.25f + 0.75f * ((sin(phase * 1.0f + 2.1f) + 1f) * 0.5f) else 0.65f
+        val f3 = if (phase != null) 0.30f + 0.65f * ((sin(phase * 1.0f + 4.2f) + 1f) * 0.5f) else 0.42f
+
+        val gap = 2.dp.toPx()
+        val barWidth = ((size.width - gap * 2f) / 3f).coerceAtLeast(1f)
+        val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        val fractions = floatArrayOf(f1, f2, f3)
+        for (i in 0..2) {
+            val h = (size.height * fractions[i]).coerceIn(2f, size.height)
+            val x = i * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, size.height - h),
+                size = Size(barWidth, h),
+                cornerRadius = radius,
             )
         }
     }

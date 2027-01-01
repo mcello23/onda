@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.mcello23.onda.BuildConfig
 import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.AppSettings
@@ -148,11 +149,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val episodesLoading: StateFlow<Boolean> = _episodesLoading.asStateFlow()
 
     private var controller: MediaController? = null
-    private val controllerFuture = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
-        .buildAsync()
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    internal val isControllerBound: Boolean
+        get() = controller != null || controllerFuture != null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = refresh()
+    }
+
+    private fun ensureControllerFuture(): ListenableFuture<MediaController> {
+        controllerFuture?.let { return it }
+        val app = getApplication<Application>()
+        val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
+            .buildAsync()
+        controllerFuture = future
+        future.addListener({
+            if (controllerFuture !== future) return@addListener
+            runCatching { future.get() }.getOrNull()?.let {
+                controller = it
+                it.addListener(listener)
+                refresh()
+            }
+        }, ContextCompat.getMainExecutor(app))
+        return future
+    }
+
+    private fun disconnectController() {
+        podcastTickerJob?.cancel()
+        podcastTickerJob = null
+        controller?.removeListener(listener)
+        controller = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
     }
 
     init {
@@ -163,14 +192,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (BuildConfig.SELF_UPDATE_ENABLED && !BuildConfig.DEBUG) {
             AppUpdater.checkIfStale(app)
         }
-
-        controllerFuture.addListener({
-            runCatching { controllerFuture.get() }.getOrNull()?.let {
-                controller = it
-                it.addListener(listener)
-                refresh()
-            }
-        }, ContextCompat.getMainExecutor(app))
 
         // Curated world rock immediately + online enrichment
         _worldRockStations.value = StationRepo.curatedForGenre("rock")
@@ -373,8 +394,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Playback Controls ---
     private fun withController(block: (MediaController) -> Unit) {
-        controller?.let(block) ?: controllerFuture.addListener({
-            runCatching { controllerFuture.get() }.getOrNull()?.let(block)
+        val ready = controller
+        if (ready != null) {
+            block(ready)
+            return
+        }
+        val future = ensureControllerFuture()
+        future.addListener({
+            runCatching { future.get() }.getOrNull()?.let(block)
         }, ContextCompat.getMainExecutor(getApplication()))
     }
 
@@ -410,26 +437,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         c.play()
     }
 
-    fun togglePlayback() {
-        val c = controller ?: return
+    fun togglePlayback() = withController { c ->
         if (c.playWhenReady) {
             c.pause()
         } else {
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            if (c.currentMediaItem == null) {
+                val lastEp = _now.value.podcastEpisode
+                val lastSt = _now.value.station
+                when {
+                    lastEp != null -> {
+                        playPodcast(lastEp)
+                        return@withController
+                    }
+                    lastSt != null -> {
+                        val lastCat = StationRepo.lastPlayed?.let(Library::parse)?.first ?: Library.FAVORITES
+                        play(lastSt, lastCat)
+                        return@withController
+                    }
+                }
+            }
+            if (c.playbackState == Player.STATE_IDLE) {
+                if (!Library.isPodcastEpisode(c.currentMediaItem?.mediaId)) {
+                    c.seekToDefaultPosition()
+                }
+                c.prepare()
+            }
             c.play()
         }
     }
 
-    fun skipNext() {
-        controller?.seekToNext()
-    }
+    fun skipNext() = withController { it.seekToNext() }
 
-    fun skipPrevious() {
-        controller?.seekToPrevious()
-    }
+    fun skipPrevious() = withController { it.seekToPrevious() }
 
-    fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
+    fun seekTo(positionMs: Long) = withController { c ->
+        c.seekTo(positionMs.coerceAtLeast(0L))
         refresh()
     }
 
@@ -556,12 +598,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         AppSettingsStore.update { it.copy(dismissedUpdateTag = tagName) }
     }
 
+    fun onAppStarted() {
+        ensureControllerFuture()
+        refresh()
+    }
+
     fun onAppResumed() {
         val app = getApplication<Application>()
+        ensureControllerFuture()
         AppUpdater.onHostResume(app)
         if (BuildConfig.SELF_UPDATE_ENABLED && !BuildConfig.DEBUG) {
             AppUpdater.checkIfStale(app)
         }
+    }
+
+    fun onAppStopped() {
+        disconnectController()
     }
 
     fun exportBackupJson(): String = StationRepo.exportBackupJson()
@@ -571,6 +623,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun refresh() {
         val c = controller ?: return
         val mediaId = c.currentMediaItem?.mediaId
+        if (mediaId == null && !c.playWhenReady && _now.value.hasActiveItem) {
+            // PlaybackService may have shut down after 90s idle pause to save battery;
+            // keep the last paused mini-player card visible so 1 tap on Tocar resumes immediately.
+            syncPodcastTicker(false)
+            _now.value = _now.value.copy(playWhenReady = false, buffering = false, failed = false)
+            return
+        }
         val podId = Library.parsePodcastEpisodeId(mediaId)
         val podcastEp = podId?.let { PodcastRepo.cachedEpisode(it) ?: PodcastRepo.savedEpisodes.value.firstOrNull { e -> e.id == it } }
         val station = if (podcastEp == null) mediaId?.let(Library::parse)?.second?.let(StationRepo::cached) else null
@@ -605,8 +664,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        podcastTickerJob?.cancel()
-        controller?.removeListener(listener)
-        MediaController.releaseFuture(controllerFuture)
+        disconnectController()
     }
 }

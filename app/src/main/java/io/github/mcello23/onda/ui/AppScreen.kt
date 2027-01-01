@@ -127,8 +127,11 @@ fun AppScreen(vm: MainViewModel = viewModel()) {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                vm.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.onAppStarted()
+                Lifecycle.Event.ON_RESUME -> vm.onAppResumed()
+                Lifecycle.Event.ON_STOP -> vm.onAppStopped()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

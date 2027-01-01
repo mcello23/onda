@@ -116,7 +116,8 @@ class PlaybackService : MediaLibraryService() {
 
         private val SPEED_STEPS = listOf(1.0f, 1.25f, 1.5f, 2.0f)
         private const val RESUME_AT_LIVE_AFTER_MS = 3_000L
-        private const val MAX_RETRIES = 30
+        private const val IDLE_SHUTDOWN_MS = 90_000L
+        private const val MAX_RETRIES = 6
         private const val MAX_LOADER_ERRORS = 2
         private const val MAX_QUEUE_ITEMS = 30
         private const val MAX_SESSION_BITMAP_PX = 768
@@ -130,6 +131,17 @@ class PlaybackService : MediaLibraryService() {
             PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         )
+
+        /**
+         * Live radio streams cannot meaningfully "pause in place" and leaving ExoPlayer in STATE_READY
+         * keeps HTTP sockets open and HLS playlist trackers polling .m3u8 manifests in the background.
+         * Stopping transitions ExoPlayer to STATE_IDLE (0 network/CPU drain) while keeping currentMediaItem.
+         */
+        internal fun shouldStopLiveStreamOnPause(
+            isPodcast: Boolean,
+            playWhenReady: Boolean,
+            playbackState: Int,
+        ): Boolean = !isPodcast && !playWhenReady && playbackState != Player.STATE_IDLE
 
         internal fun createLoadControl(profile: BufferProfile): DefaultLoadControl =
             DefaultLoadControl.Builder()
@@ -184,6 +196,28 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private val idleShutdown = Runnable {
+        if (!player.playWhenReady && sleepTimerJob?.isActive != true) {
+            saveCurrentPodcastProgress()
+            if (player.playbackState != Player.STATE_IDLE) {
+                player.stop()
+            }
+            audioFx.release()
+            stopSelf()
+        }
+    }
+
+    private fun scheduleIdleShutdown() {
+        handler.removeCallbacks(idleShutdown)
+        if (!player.playWhenReady && sleepTimerJob?.isActive != true) {
+            handler.postDelayed(idleShutdown, IDLE_SHUTDOWN_MS)
+        }
+    }
+
+    private fun cancelIdleShutdown() {
+        handler.removeCallbacks(idleShutdown)
+    }
+
     override fun onCreate() {
         super.onCreate()
         NetworkClient.init(this)
@@ -198,6 +232,14 @@ class PlaybackService : MediaLibraryService() {
         audioFx.attach(player.audioSessionId)
 
         val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun play() {
+                if (playbackState == Player.STATE_IDLE && currentMediaItem != null) {
+                    if (!isCurrentPodcast()) seekToDefaultPosition()
+                    prepare()
+                }
+                super.play()
+            }
+
             override fun seekToPrevious() {
                 if (isCurrentPodcast()) {
                     seekBackBy(15_000L)
@@ -338,7 +380,10 @@ class PlaybackService : MediaLibraryService() {
                 if (player.playWhenReady) {
                     player.pause()
                 } else if (player.currentMediaItem != null) {
-                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    if (player.playbackState == Player.STATE_IDLE) {
+                        if (!isCurrentPodcast()) player.seekToDefaultPosition()
+                        player.prepare()
+                    }
                     player.play()
                 } else {
                     scope.launch {
@@ -403,7 +448,11 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveCurrentPodcastProgress()
-        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        if (!player.playWhenReady || player.mediaItemCount == 0) {
+            if (player.playbackState != Player.STATE_IDLE) player.stop()
+            audioFx.release()
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
@@ -418,6 +467,13 @@ class PlaybackService : MediaLibraryService() {
         player.release()
         bitmapExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun hasActiveNetwork(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun isOnWifi(): Boolean {
@@ -643,6 +699,18 @@ class PlaybackService : MediaLibraryService() {
             if (!playWhenReady) {
                 handler.removeCallbacks(retry)
                 saveCurrentPodcastProgress()
+                if (shouldStopLiveStreamOnPause(isCurrentPodcast(), playWhenReady, player.playbackState)) {
+                    player.stop()
+                }
+                audioFx.setPlaybackActive(false)
+                scheduleIdleShutdown()
+            } else {
+                cancelIdleShutdown()
+                if (player.playbackState == Player.STATE_IDLE && player.currentMediaItem != null) {
+                    if (!isCurrentPodcast()) player.seekToDefaultPosition()
+                    player.prepare()
+                }
+                audioFx.setPlaybackActive(player.playbackState == Player.STATE_READY)
             }
             syncPodcastProgressLoop()
             onInterruptionChanged()
@@ -654,6 +722,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            audioFx.setPlaybackActive(player.playWhenReady && playbackState == Player.STATE_READY)
             if (playbackState == Player.STATE_READY) {
                 retries = 0
                 if (pendingPodcastSeekMs != C.TIME_UNSET && isCurrentPodcast()) {
@@ -670,18 +739,26 @@ class PlaybackService : MediaLibraryService() {
                     SleepTimerState.clear()
                 }
             }
+            if (!player.playWhenReady) {
+                scheduleIdleShutdown()
+            } else {
+                cancelIdleShutdown()
+            }
             updateWidget()
         }
 
         override fun onPlayerError(error: PlaybackException) {
             handler.removeCallbacks(retry)
             if (!player.playWhenReady) return
-            if (!isCurrentPodcast()) {
+            if (!isCurrentPodcast() && hasActiveNetwork()) {
                 if (tryFlipStreamContainerFormat(error.errorCode)) return
                 if (tryFallbackStreamVariant()) return
             }
-            if (error.errorCode in UNRECOVERABLE_ERRORS || retries >= MAX_RETRIES) {
+            if (!hasActiveNetwork() || error.errorCode in UNRECOVERABLE_ERRORS || retries >= MAX_RETRIES) {
                 player.pause()
+                if (player.playbackState != Player.STATE_IDLE) {
+                    player.stop()
+                }
                 updateWidget()
                 return
             }
@@ -722,7 +799,9 @@ class PlaybackService : MediaLibraryService() {
             syncPodcastProgressLoop()
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.setPlaybackSpeed(1.0f)
-            handler.post(retry)
+            if (player.playWhenReady && player.playbackState == Player.STATE_IDLE) {
+                handler.post(retry)
+            }
             val (category, uuid) = id?.let(Library::parse) ?: return
             val station = StationRepo.cached(uuid) ?: return
             StationRepo.onPlayed(category, station)

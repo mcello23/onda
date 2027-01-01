@@ -34,7 +34,11 @@ test.describe('Playback Mini-Player & Now Playing Sheet', () => {
     await expect(screen.getByText('Áudio & Equalizador')).toBeVisible();
     await screen.goBack();
 
-    // Stop playback via main player toggle button and verify state switches to Play
+    // Stop playback via main player toggle button (tears down live stream to STATE_IDLE) and verify 1-tap resume
+    await expect(screen.getByLabel('Parar', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await screen.getByTestId('player_toggle_btn').tap();
+    await expect(screen.getByLabel('Tocar', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await screen.getByTestId('player_toggle_btn').tap();
     await expect(screen.getByLabel('Parar', { exact: true })).toBeVisible({ timeout: 15_000 });
     await screen.getByTestId('player_toggle_btn').tap();
     await expect(screen.getByLabel('Tocar', { exact: true })).toBeVisible({ timeout: 15_000 });

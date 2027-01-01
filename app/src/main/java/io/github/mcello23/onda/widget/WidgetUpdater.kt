@@ -30,6 +30,9 @@ object WidgetUpdater {
         val artUri: String?,
     )
 
+    @Volatile
+    private var lastPushedSnapshot: Snapshot? = null
+
     fun trimMemory() {
         cachedArtUri = null
         cachedArtBitmap = null
@@ -70,12 +73,22 @@ object WidgetUpdater {
         val (favIds, compactIds) = activeWidgetIds(app)
         if (favIds.isEmpty() && compactIds.isEmpty()) return
 
+        val nextSnap = Snapshot(
+            title = title,
+            subtitle = subtitle,
+            isPlaying = isPlaying,
+            currentStationUuid = currentStationUuid,
+            artUri = artUri?.toString(),
+        )
+        if (!refreshFavoritesGrid && nextSnap == lastPushedSnapshot) return
+        lastPushedSnapshot = nextSnap
+
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("title", title)
-            .putString("subtitle", subtitle)
-            .putBoolean("playing", isPlaying)
-            .putString("currentUuid", currentStationUuid)
-            .putString("artUri", artUri?.toString())
+            .putString("title", nextSnap.title)
+            .putString("subtitle", nextSnap.subtitle)
+            .putBoolean("playing", nextSnap.isPlaying)
+            .putString("currentUuid", nextSnap.currentStationUuid)
+            .putString("artUri", nextSnap.artUri)
             .apply()
 
         pushToLaunchers(app, refreshFavoritesGrid, favIds, compactIds)
