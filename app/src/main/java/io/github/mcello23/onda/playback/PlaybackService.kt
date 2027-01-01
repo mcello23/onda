@@ -31,7 +31,6 @@ import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.metadata.icy.IcyInfo
@@ -118,7 +117,7 @@ class PlaybackService : MediaLibraryService() {
         private val SPEED_STEPS = listOf(1.0f, 1.25f, 1.5f, 2.0f)
         private const val RESUME_AT_LIVE_AFTER_MS = 3_000L
         private const val MAX_RETRIES = 30
-        private const val MAX_LOADER_ERRORS = 60
+        private const val MAX_LOADER_ERRORS = 2
         private const val MAX_QUEUE_ITEMS = 30
         private const val MAX_SESSION_BITMAP_PX = 768
         private val UNRECOVERABLE_ERRORS = setOf(
@@ -131,6 +130,32 @@ class PlaybackService : MediaLibraryService() {
             PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         )
+
+        internal fun createLoadControl(profile: BufferProfile): DefaultLoadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    profile.minBufferMs,
+                    profile.maxBufferMs,
+                    profile.playbackBufferMs,
+                    profile.rebufferMs,
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(0, false)
+                .build()
+
+        internal fun createErrorHandlingPolicy(): LoadErrorHandlingPolicy =
+            object : DefaultLoadErrorHandlingPolicy() {
+                override fun getMinimumLoadableRetryCount(dataType: Int) = MAX_LOADER_ERRORS
+
+                override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                    val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    if (code != null && code in 400..499) return C.TIME_UNSET
+                    if (loadErrorInfo.errorCount > MAX_LOADER_ERRORS) return C.TIME_UNSET
+                    val baseDelay = super.getRetryDelayMsFor(loadErrorInfo)
+                    if (baseDelay == C.TIME_UNSET) return C.TIME_UNSET
+                    return minOf(loadErrorInfo.errorCount * 400L, 1_000L)
+                }
+            }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -252,26 +277,15 @@ class PlaybackService : MediaLibraryService() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(RadioBrowserApi.USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
         val dataSourceFactory = DefaultDataSource.Factory(this, http)
-        val errorPolicy = object : DefaultLoadErrorHandlingPolicy() {
-            override fun getMinimumLoadableRetryCount(dataType: Int) = Int.MAX_VALUE
-
-            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-                if (code != null && code in 400..499) return C.TIME_UNSET
-                if (loadErrorInfo.errorCount > MAX_LOADER_ERRORS) return C.TIME_UNSET
-                return super.getRetryDelayMsFor(loadErrorInfo)
-            }
-        }
+        val errorPolicy = createErrorHandlingPolicy()
         val defaultSources = DefaultMediaSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(errorPolicy)
         val progressiveFallback = ProgressiveMediaSource.Factory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(errorPolicy)
 
-        // Guard against unsupported container/manifest content types (e.g. SmoothStreaming .ism/Manifest
-        // or malformed stream URLs in Radio Browser) so createMediaSource never throws on the main thread.
         val safeSources = object : MediaSource.Factory {
             override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
                 defaultSources.setDrmSessionManagerProvider(drmSessionManagerProvider)
@@ -295,22 +309,9 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
-            .setBufferDurationsMs(
-                profile.minBufferMs,
-                profile.maxBufferMs,
-                profile.playbackBufferMs,
-                profile.rebufferMs,
-            )
-            .setTargetBufferBytes(profile.targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(0, false)
-            .build()
-
         return ExoPlayer.Builder(this)
             .setMediaSourceFactory(safeSources)
-            .setLoadControl(loadControl)
+            .setLoadControl(createLoadControl(profile))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -819,19 +820,15 @@ class PlaybackService : MediaLibraryService() {
         if (song != null && cachedCover == null) {
             val stationUuid = station.uuid
             val stationName = station.displayName
-            val stationLogo = station.primaryLogoUrl
             songArtworkJob = scope.launch {
                 val resolvedCover = SongArtworkResolver.resolve(song, stationName) ?: return@launch
                 StationRepo.attachSongArtwork(stationUuid, song, resolvedCover)
                 val curItem = player.currentMediaItem ?: return@launch
                 val curSt = currentStation() ?: return@launch
                 if (curSt.uuid == stationUuid && curItem.mediaMetadata.title?.toString() == song) {
+                    // Do not call player.replaceMediaItem a second time here (which can re-prepare HLS sources);
+                    // MainViewModel observes SongArtworkResolver.liveArtwork directly and WidgetUpdater updates off-thread.
                     currentSongArtUrl = resolvedCover
-                    val coverUri = ArtworkProvider.uriFor(resolvedCover, stationName, stationLogo)
-                    val withCover = curItem.buildUpon()
-                        .setMediaMetadata(curItem.mediaMetadata.buildUpon().setArtworkUri(coverUri).build())
-                        .build()
-                    player.replaceMediaItem(player.currentMediaItemIndex, withCover)
                     updateWidget()
                 }
             }
@@ -1064,6 +1061,21 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun expand(category: String, uuid: String): MediaItemsWithStartPosition {
+        // Fast path (0 ms, zero network I/O): resolve immediately from in-memory catalog/cache so tapping
+        // a radio never blocks on a 4.5s RadioBrowserApi call before ExoPlayer starts connecting!
+        val fastList = StationRepo.cachedList(category)
+        val fastIdx = fastList.indexOfFirst { it.uuid == uuid }
+        if (fastIdx >= 0) {
+            StationRepo.warmCategoryInBackground(category)
+            return windowedQueue(fastList, fastIdx, category)
+        }
+        StationRepo.cached(uuid)?.let { cachedStation ->
+            StationRepo.warmCategoryInBackground(category)
+            val combined = if (fastList.isNotEmpty()) listOf(cachedStation) + fastList else listOf(cachedStation)
+            return windowedQueue(combined, 0, category)
+        }
+
+        // Cold fallback (e.g. Android Auto resuming an uncached Radio Browser UUID after cold boot)
         val list = runCatching { StationRepo.list(category) }.getOrDefault(emptyList())
         val index = list.indexOfFirst { it.uuid == uuid }
         if (index >= 0) return windowedQueue(list, index, category)

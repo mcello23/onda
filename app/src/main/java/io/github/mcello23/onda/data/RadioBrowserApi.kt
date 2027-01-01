@@ -50,9 +50,10 @@ object RadioBrowserApi {
                 if (raw.uuid.isBlank()) return@mapNotNull null
                 val cleanUrl = Station.normalizeStreamUrl(raw.urlResolved).ifBlank { Station.normalizeStreamUrl(raw.url) }
                 if (cleanUrl.isBlank()) return@mapNotNull null
-                val upgradedLogo = Station.upgradeLogoUrl(raw.favicon)
-                if (cleanUrl != raw.urlResolved || upgradedLogo != raw.favicon) {
-                    raw.copy(urlResolved = cleanUrl, favicon = upgradedLogo)
+                // Preserve raw.favicon untouched so Station.primaryLogoUrl tries the 600px HD upgrade first
+                // while StationArt & ArtworkProvider automatically fall back to raw.favicon if 600px 404s!
+                if (cleanUrl != raw.urlResolved) {
+                    raw.copy(urlResolved = cleanUrl)
                 } else {
                     raw
                 }

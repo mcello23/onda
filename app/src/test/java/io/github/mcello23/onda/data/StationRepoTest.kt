@@ -305,4 +305,36 @@ class StationRepoTest {
         assertEquals(64, enriched[2].bitrate)
         assertTrue(enriched[2].streamUrl.contains("RADIO_KISSFMAAC.aac"))
     }
+
+    @Test
+    fun mergeCuratedAndOnlineNeverPollutesCuratedStationsWithUnverifiedDirectoryStreams() {
+        val curated89 = StationRepo.curated.first { it.uuid == "onda-br-89fm" }
+        val fakeDeadOnline320 = Station(
+            uuid = "rb-fake-dead-89",
+            name = "89 FM A Rádio Rock (320kbps)",
+            urlResolved = "https://dead-server.invalid/89fm-320.mp3",
+            country = "Brazil",
+            countrycode = "BR",
+            codec = "MP3",
+            bitrate = 320,
+        )
+
+        val merged = StationRepo.mergeCuratedAndOnline(listOf(curated89), listOf(fakeDeadOnline320))
+        val resulting89 = merged.first { it.uuid == "onda-br-89fm" }
+
+        // Verified curated primary stream and variants must remain 100% untouched by unverified online entries
+        assertEquals(curated89.streamUrl, resulting89.streamUrl)
+        assertEquals(curated89.variants, resulting89.variants)
+        assertFalse(resulting89.allStreamVariants().any { it.url.contains("dead-server.invalid") })
+    }
+
+    @Test
+    fun dedupeKeyDistinguishesDifferentFrequencyNamedStations() {
+        val r89 = Station(uuid = "s1", name = "Rádio 89.1 FM", countrycode = "BR", urlResolved = "https://a.example/1")
+        val r92 = Station(uuid = "s2", name = "Rádio 92.5 FM", countrycode = "BR", urlResolved = "https://a.example/2")
+        val r106 = Station(uuid = "s3", name = "Rádio 106.3 FM", countrycode = "BR", urlResolved = "https://a.example/3")
+
+        val keys = setOf(StationRepo.dedupeKey(r89), StationRepo.dedupeKey(r92), StationRepo.dedupeKey(r106))
+        assertEquals("Frequency-branded stations must not collide into BR|radio: $keys", 3, keys.size)
+    }
 }

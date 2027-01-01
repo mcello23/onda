@@ -39,4 +39,20 @@ test.describe('Playback Mini-Player & Now Playing Sheet', () => {
     await screen.getByTestId('player_toggle_btn').tap();
     await expect(screen.getByLabel('Tocar', { exact: true })).toBeVisible({ timeout: 15_000 });
   });
+
+  test('switches rapidly from one live radio station to another without stalling', async ({ app, device, screen }) => {
+    await launchFreshOnda(app, device, screen);
+
+    // Start first curated Spanish station (Rock FM)
+    await screen.getByText('Rock FM', { exact: true }).first().tap();
+    const miniPlayer = screen.getByTestId('mini_player');
+    await expect(miniPlayer).toBeVisible({ timeout: 10_000 });
+
+    // Switch directly to a second curated Spanish station (LOS40) and verify fast live transition
+    await screen.getByText('LOS40', { exact: true }).first().tap();
+    await miniPlayer.tap();
+    await expect(screen.getByTestId('now_playing_sheet')).toBeVisible();
+    await expect(screen.getByText('LOS40', { exact: true }).first()).toBeVisible({ timeout: 8_000 });
+    await expect(screen.getByLabel('Parar', { exact: true })).toBeVisible({ timeout: 10_000 });
+  });
 });

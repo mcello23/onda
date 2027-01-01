@@ -378,12 +378,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }, ContextCompat.getMainExecutor(getApplication()))
     }
 
-    fun play(station: Station, category: String) = withController { c ->
-        val currentId = c.currentMediaItem?.mediaId
-        if (currentId?.let(Library::parse)?.second == station.uuid && c.playWhenReady && c.playerError == null) return@withController
-        c.setMediaItem(MediaItem.Builder().setMediaId(Library.mediaId(category, station.uuid)).build())
-        c.prepare()
-        c.play()
+    fun play(station: Station, category: String) {
+        StationRepo.rememberStation(station)
+        withController { c ->
+            val currentId = c.currentMediaItem?.mediaId
+            if (currentId?.let(Library::parse)?.second == station.uuid &&
+                c.playWhenReady &&
+                c.playbackState == Player.STATE_READY &&
+                c.playerError == null
+            ) {
+                return@withController
+            }
+            c.setMediaItem(MediaItem.Builder().setMediaId(Library.mediaId(category, station.uuid)).build())
+            c.prepare()
+            c.play()
+        }
     }
 
     fun playPodcast(episode: PodcastEpisode) = withController { c ->

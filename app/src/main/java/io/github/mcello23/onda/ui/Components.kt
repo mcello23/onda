@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,22 +82,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import io.github.mcello23.onda.data.AppLanguage
 import io.github.mcello23.onda.data.CountryInfo
 import io.github.mcello23.onda.data.Monogram
 import io.github.mcello23.onda.data.SongHistoryEntry
 import io.github.mcello23.onda.data.Station
+import kotlinx.coroutines.delay
 import java.net.URLEncoder
 
-private const val MIN_UI_LOGO_PX = 128f
+// Reject only tiny 16x16 / 32x32 browser favicons (e.g. from Google S2 fallback) so all real
+// 48px-600px+ radio logos, SVGs, and podcast covers render reliably without disappearing.
+internal const val MIN_UI_LOGO_PX = 48f
+
+internal fun buildArtworkCandidateUrls(primaryUpgraded: String, originalUrl: String = "", secondaryFallback: String = ""): List<String> =
+    listOf(primaryUpgraded.trim(), originalUrl.trim(), secondaryFallback.trim())
+        .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        .distinct()
 
 @Composable
 fun StationArt(station: Station, modifier: Modifier, corner: Dp = 16.dp) {
     val urls = remember(station.primaryLogoUrl, station.favicon, station.fallbackLogoUrl) {
-        listOf(station.primaryLogoUrl, station.favicon.trim(), station.fallbackLogoUrl)
-            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
-            .distinct()
+        buildArtworkCandidateUrls(
+            primaryUpgraded = station.primaryLogoUrl,
+            originalUrl = station.favicon,
+            secondaryFallback = station.fallbackLogoUrl,
+        )
     }
     ResilientArtwork(
         urls = urls,
@@ -110,8 +122,10 @@ fun StationArt(station: Station, modifier: Modifier, corner: Dp = 16.dp) {
 @Composable
 fun PodcastArt(artworkUrl: String, title: String, modifier: Modifier, corner: Dp = 16.dp) {
     val urls = remember(artworkUrl) {
-        listOf(Station.upgradeLogoUrl(artworkUrl))
-            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        buildArtworkCandidateUrls(
+            primaryUpgraded = Station.upgradeLogoUrl(artworkUrl),
+            originalUrl = artworkUrl,
+        )
     }
     ResilientArtwork(
         urls = urls,
@@ -125,8 +139,11 @@ fun PodcastArt(artworkUrl: String, title: String, modifier: Modifier, corner: Dp
 @Composable
 fun SongCoverArt(artworkUrl: String?, songTitle: String, modifier: Modifier, corner: Dp = 14.dp) {
     val urls = remember(artworkUrl) {
-        listOfNotNull(artworkUrl?.let(Station::upgradeLogoUrl))
-            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        val raw = artworkUrl.orEmpty()
+        buildArtworkCandidateUrls(
+            primaryUpgraded = Station.upgradeLogoUrl(raw),
+            originalUrl = raw,
+        )
     }
     ResilientArtwork(
         urls = urls,
@@ -146,6 +163,8 @@ private fun ResilientArtwork(
     preferFullBleed: Boolean,
 ) {
     var attempt by remember(urls) { mutableIntStateOf(0) }
+    var retryCycle by remember(urls) { mutableIntStateOf(0) }
+    var exhausted by remember(urls) { mutableStateOf(false) }
     var showLogo by remember(urls) { mutableStateOf(false) }
     var isFullBleed by remember(urls) { mutableStateOf(preferFullBleed) }
     val currentUrl = urls.getOrNull(attempt)
@@ -156,9 +175,19 @@ private fun ResilientArtwork(
     val shape = RoundedCornerShape(corner)
     val logoAlpha by animateFloatAsState(
         targetValue = if (showLogo) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 160),
         label = "art_alpha",
     )
+
+    // Self-heal once automatically if all candidate URLs failed during a momentary network switch
+    LaunchedEffect(urls, exhausted, retryCycle) {
+        if (exhausted && urls.isNotEmpty() && retryCycle < 2) {
+            delay(2_500L * (retryCycle + 1))
+            exhausted = false
+            attempt = 0
+            retryCycle++
+        }
+    }
 
     BoxWithConstraints(
         modifier
@@ -204,12 +233,16 @@ private fun ResilientArtwork(
                 softWrap = false,
             )
         }
-        if (currentUrl != null) {
-            val targetPx = with(density) { maxWidth.roundToPx() }.coerceIn(192, 600)
-            val request = remember(context, currentUrl, targetPx) {
+        if (currentUrl != null && !exhausted) {
+            // Quantize decode target into two stable buckets (thumbnail vs hero) so animated container
+            // size changes never recreate ImageRequest or share different cache keys for the same card.
+            val targetPx = if (maxWidth <= 104.dp) 256 else 600
+            val request = remember(context, currentUrl, targetPx, retryCycle) {
                 ImageRequest.Builder(context)
                     .data(currentUrl)
                     .size(targetPx)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
                     .build()
             }
             AsyncImage(
@@ -224,13 +257,13 @@ private fun ResilientArtwork(
                     when (state) {
                         is AsyncImagePainter.State.Success -> {
                             val intrinsic = state.painter.intrinsicSize
-                            val okSize = intrinsic.let {
+                            val urlPath = currentUrl.substringBefore('?').lowercase()
+                            val isSvg = urlPath.endsWith(".svg")
+                            val okSize = isSvg || intrinsic.let {
                                 it.isUnspecified ||
-                                    (it.width >= MIN_UI_LOGO_PX && it.height >= MIN_UI_LOGO_PX) ||
-                                    (minOf(it.width, it.height) >= 96f && maxOf(it.width, it.height) >= 160f)
+                                    (it.width >= MIN_UI_LOGO_PX && it.height >= MIN_UI_LOGO_PX)
                             }
                             if (okSize) {
-                                val urlPath = currentUrl.substringBefore('?').lowercase()
                                 val isOpaqueRaster = urlPath.endsWith(".jpg") || urlPath.endsWith(".jpeg") || urlPath.endsWith(".webp")
                                 val nearSquare = !intrinsic.isUnspecified &&
                                     intrinsic.width > 0f && intrinsic.height > 0f &&
@@ -239,12 +272,20 @@ private fun ResilientArtwork(
                                 showLogo = true
                             } else {
                                 showLogo = false
-                                if (attempt + 1 < urls.size) attempt++
+                                if (attempt + 1 < urls.size) {
+                                    attempt++
+                                } else {
+                                    exhausted = true
+                                }
                             }
                         }
                         is AsyncImagePainter.State.Error -> {
                             showLogo = false
-                            if (attempt + 1 < urls.size) attempt++
+                            if (attempt + 1 < urls.size) {
+                                attempt++
+                            } else {
+                                exhausted = true
+                            }
                         }
                         else -> Unit
                     }

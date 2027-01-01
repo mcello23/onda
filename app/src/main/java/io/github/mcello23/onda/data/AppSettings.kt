@@ -25,11 +25,12 @@ enum class BufferProfile(
     val maxBufferMs: Int,
     val playbackBufferMs: Int,
     val rebufferMs: Int,
-    val targetBufferBytes: Int,
 ) {
-    FAST(5_000, 15_000, 1_000, 2_000, 1 * 1024 * 1024),
-    BALANCED(12_000, 35_000, 2_000, 3_500, 2 * 1024 * 1024),
-    STABLE(20_000, 60_000, 3_000, 5_000, 3 * 1024 * 1024),
+    // Low playbackBufferMs (0.5s–1.1s) ensures station switching starts almost immediately on the
+    // initial Icecast/StreamTheWorld burst, while deep min/max buffers (10s–75s) prevent dropouts.
+    FAST(10_000, 30_000, 500, 1_500),
+    BALANCED(18_000, 50_000, 800, 2_200),
+    STABLE(28_000, 75_000, 1_000, 2_800),
 }
 
 @Serializable

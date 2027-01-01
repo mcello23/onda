@@ -29,15 +29,17 @@ class OndaApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val maxCacheBytes = (Runtime.getRuntime().maxMemory() * 0.08).toLong()
-            .coerceIn(8L * 1024 * 1024, 24L * 1024 * 1024)
+        val maxCacheBytes = (Runtime.getRuntime().maxMemory() * 0.15).toLong()
+            .coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024)
             .toInt()
 
         return ImageLoader.Builder(this)
-            .okHttpClient { NetworkClient.newImageClient() }
+            .okHttpClient { NetworkClient.imageClient }
             .components { add(SvgDecoder.Factory()) }
+            // Persist all radio/podcast thumbnails to disk even when origin servers send no-store / max-age=0 headers
+            .respectCacheHeaders(false)
             .allowRgb565(true)
-            .bitmapFactoryMaxParallelism(3)
+            .bitmapFactoryMaxParallelism(4)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizeBytes(maxCacheBytes)
@@ -46,23 +48,25 @@ class OndaApp : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_art_cache"))
-                    .maxSizeBytes(32L * 1024 * 1024)
+                    .maxSizeBytes(48L * 1024 * 1024)
                     .build()
             }
-            .crossfade(180)
+            .crossfade(160)
             .build()
     }
 
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val lowRunning = level in ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW..ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-        val backgrounded = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
-        if (lowRunning || backgrounded) {
-            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+        // Never wipe Coil's memory cache or active station/podcast catalogs while the user is in the UI
+        // (e.g. TRIM_MEMORY_RUNNING_LOW or pulling down notifications on TRIM_MEMORY_UI_HIDDEN).
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            runCatching { Coil.imageLoader(this).memoryCache?.trimMemory(level) }
             WidgetUpdater.trimMemory()
         }
-        if (lowRunning || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
             StationRepo.trimMemory()
             PodcastRepo.trimMemory()
             SongArtworkResolver.trimMemory()

@@ -39,10 +39,10 @@ data class OndaBackup(
 object StationRepo {
     private const val MAX_RECENT = 20
     private const val MAX_SONG_HISTORY = 60
-    private const val POPULAR_WAIT_MS = 6_000L
-    private const val MAX_STATION_CACHE = 450
-    private const val MAX_COUNTRY_CACHE = 6
-    private const val MAX_GENRE_CACHE = 6
+    private const val POPULAR_WAIT_MS = 4_500L
+    private const val MAX_STATION_CACHE = 1_200
+    private const val MAX_COUNTRY_CACHE = 12
+    private const val MAX_GENRE_CACHE = 12
 
     private lateinit var prefs: SharedPreferences
     private val storageJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -176,10 +176,16 @@ object StationRepo {
             addAll(curated)
             addAll(_favorites.value)
             addAll(_recent.value)
-            addAll(searchResults.take(40))
+            addAll(searchResults.take(80))
+            popularByCountry.values.forEach { addAll(it.take(60)) }
+            byGenreCache.values.forEach { addAll(it.take(60)) }
         }
         cache.clear()
         keep.forEach { cache[it.uuid] = it }
+    }
+
+    fun rememberStation(station: Station) {
+        cache[station.uuid] = station
     }
 
     fun cached(uuid: String): Station? = cache[uuid]
@@ -379,22 +385,16 @@ object StationRepo {
         return combined
     }
 
-    private fun mergeCuratedAndOnline(picks: List<Station>, online: List<Station>): List<Station> {
+    /**
+     * Merges verified curated stations with online directory results WITHOUT injecting unverified
+     * online stream URLs into curated `onda-*` stations (preventing dead/fake-bitrate directory
+     * entries from hijacking verified curated streams).
+     */
+    internal fun mergeCuratedAndOnline(picks: List<Station>, online: List<Station>): List<Station> {
         if (picks.isEmpty()) return online.distinctBy { it.uuid }
-        val onlineByKey = online.groupBy(::dedupeKey)
-        val enrichedPicks = picks.map { pick ->
-            val matches = onlineByKey[dedupeKey(pick)].orEmpty()
-            if (matches.isEmpty()) {
-                pick
-            } else {
-                val extraVariants = matches.flatMap { it.allStreamVariants() }
-                val mergedVariants = (pick.allStreamVariants() + extraVariants).distinctBy { it.url }
-                pick.copy(variants = mergedVariants).also { cache[it.uuid] = it }
-            }
-        }
-        val taken = enrichedPicks.map(::dedupeKey).toHashSet()
+        val taken = picks.map(::dedupeKey).toHashSet()
         val extras = online.filter { taken.add(dedupeKey(it)) }
-        return (enrichedPicks + extras).distinctBy { it.uuid }
+        return (picks + extras).distinctBy { it.uuid }
     }
 
     private fun popularAsync(code: String): Deferred<List<Station>> {
@@ -452,6 +452,44 @@ object StationRepo {
         searchResults = results
         lastQuery = if (api != null) q else null
         return results
+    }
+
+    /**
+     * Non-blocking, 0 ms in-memory lookup used by PlaybackService when tuning/switching stations
+     * so playback starts immediately without waiting on RadioBrowserApi HTTP calls.
+     */
+    fun cachedList(category: String): List<Station> = when {
+        category == Library.FAVORITES -> _favorites.value
+        category == Library.RECENT -> _recent.value
+        category == Library.SEARCH -> searchResults
+        category.startsWith(Library.REGION_PREFIX) -> {
+            val codes = Library.regionCodes(category).map { it.uppercase(Locale.ROOT) }
+            val picks = curatedForRegions(codes)
+            val cachedOnline = codes.flatMap { popularByCountry[it].orEmpty() }
+            mergeCuratedAndOnline(picks, cachedOnline)
+        }
+        category.startsWith(Library.GENRE_PREFIX) -> {
+            val genreId = category.removePrefix(Library.GENRE_PREFIX)
+            val picks = curatedForGenre(genreId)
+            val cachedOnline = byGenreCache[genreId].orEmpty()
+            mergeCuratedAndOnline(picks, cachedOnline)
+        }
+        else -> emptyList()
+    }
+
+    fun warmCategoryInBackground(category: String) {
+        when {
+            category.startsWith(Library.REGION_PREFIX) -> {
+                Library.regionCodes(category)
+                    .map { it.uppercase(Locale.ROOT) }
+                    .forEach { code -> if (!popularByCountry.containsKey(code)) popularAsync(code) }
+            }
+            category.startsWith(Library.GENRE_PREFIX) -> {
+                val genreId = category.removePrefix(Library.GENRE_PREFIX)
+                val genre = Library.genreById(genreId)
+                if (genre != null && !byGenreCache.containsKey(genreId)) genreAsync(genre)
+            }
+        }
     }
 
     suspend fun list(category: String): List<Station> = when {
@@ -559,17 +597,32 @@ object StationRepo {
     }
 
     internal fun dedupeKey(station: Station): String {
-        val cleanedName = station.displayName.lowercase(Locale.ROOT)
+        val withoutQualityTags = asciiLower(station.displayName)
             .replace(Regex("\\([^)]*(kbps|kb/s|\\d{2,3}\\s*k|aac|mp3|hls|low|high|hq|lq)[^)]*\\)"), " ")
             .replace(Regex("\\[[^\\]]*(kbps|kb/s|\\d{2,3}\\s*k|aac|mp3|hls|low|high|hq|lq)[^\\]]*\\]"), " ")
+            .replace(Regex("\\b\\d{2,3}\\s*(kbps|kb/s|kbit|kb|k)\\b"), " ")
+            .replace(Regex("\\b(hd|hq|lq|aac\\+?|mp3|hls|ogg|flac)\\b"), " ")
+
+        val strippedFreq = withoutQualityTags
             .replace(Regex("\\b\\d{2,3}[.,]\\d{1,2}\\b"), " ")
-            .replace(Regex("\\b\\d{2,3}\\s*(kbps|kb|k)\\b"), " ")
-            .replace(Regex("\\b(fm|am|hd|hq|lq|aac\\+?|mp3|hls)\\b"), " ")
-        return station.countrycode.uppercase(Locale.ROOT) + "|" + compact(cleanedName).ifBlank { compact(station.displayName) }
+            .replace(Regex("\\b(fm|am)\\b"), " ")
+        val coreBrand = compact(strippedFreq.replace(Regex("\\bradio\\b"), " "))
+        val brandLettersOnly = coreBrand.replace(Regex("\\d+"), "")
+        // Only strip dial frequency when a distinct brand name (>= 3 letters, e.g. "kiss", "mix", "cbn", "antena1")
+        // remains; keep frequency intact for frequency-branded stations like "89 FM", "Rádio 89.1 FM", "98 FM"!
+        val keyBody = if (brandLettersOnly.length >= 3) {
+            compact(strippedFreq)
+        } else {
+            compact(withoutQualityTags)
+        }
+        return station.countrycode.uppercase(Locale.ROOT) + "|" + keyBody.ifBlank { compact(station.displayName) }
     }
 
-    private fun compact(s: String) =
-        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+    private fun asciiLower(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
+
+    private fun compact(s: String): String =
+        asciiLower(s).replace(Regex("[^a-z0-9]"), "")
 
     private fun remember(stations: List<Station>) {
         if (cache.size + stations.size > MAX_STATION_CACHE) {

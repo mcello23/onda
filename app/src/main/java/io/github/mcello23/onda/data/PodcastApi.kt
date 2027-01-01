@@ -42,7 +42,7 @@ object PodcastApi {
                 id = "it-${item.collectionId}",
                 title = item.collectionName.trim(),
                 author = item.artistName.trim(),
-                artworkUrl = Station.upgradeLogoUrl(item.artworkUrl600.ifBlank { item.artworkUrl100 }),
+                artworkUrl = item.artworkUrl600.ifBlank { item.artworkUrl100 },
                 feedUrl = item.feedUrl.trim(),
                 genre = item.primaryGenreName.trim(),
             )
